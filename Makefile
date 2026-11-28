@@ -5,7 +5,7 @@ PY := uv run python -m rental_agent
 
 .PHONY: setup test lint gmail-auth sync-email sync-email-dry tax-report generate-lease research-rent \
         tax-protest reference-sql import-document backup restore-backup init-keys set-login-email \
-        tls-cert init-tailscale up down logs
+        tls-cert phoenix-keys init-tailscale up down logs
 
 setup:  ## Create .venv and install dependencies
 	uv sync
@@ -44,7 +44,7 @@ import-document:  ## Preview a document import; APPLY=1 saves. FILE= and DATA= u
 	@test -n "$(FILE)" -a -n "$(DATA)" || { echo "Usage: make import-document FILE=artifacts/imports/x.pdf DATA=artifacts/imports/x.json [APPLY=1]"; exit 1; }
 	docker exec rental-agent python -m rental_agent import-document "/app/$(FILE)" --data "/app/$(DATA)" $(if $(APPLY),--apply)
 
-backup:  ## Back up the database, artifacts/ and memory/ now (the scheduler does this daily)
+backup:  ## Back up the database, artifacts/, memory/ and the traces now (the scheduler does this daily)
 	docker exec rental-agent python -m rental_agent backup
 
 # RESTORE_DB_URL is read from your shell and passed by name, so it never shows in a command line.
@@ -98,6 +98,21 @@ tls-cert:  ## Create the self-signed HTTPS certificate if there is none (make up
 	   echo "Created a self-signed HTTPS certificate in $(RENTAL_TLS_DIR), valid for 825 days."; \
 	 fi
 
+# Phoenix (the trace viewer) needs three random secrets: one signs its login sessions, one
+# is the key the app sends its traces with, and one is the password of Phoenix's built-in
+# admin@localhost account. All three live in Keychain; you never type them. You sign in to
+# Phoenix with your web UI email and password (see the end of `up`).
+PHX_SECRET_ITEM := rental-agent-phoenix-secret
+PHX_KEY_ITEM := rental-agent-phoenix-api-key
+PHX_ADMIN_ITEM := rental-agent-phoenix-admin-password
+
+phoenix-keys:  ## Create Phoenix's three secrets in Keychain if there are none (make up runs this)
+	@for item in $(PHX_SECRET_ITEM) $(PHX_KEY_ITEM) $(PHX_ADMIN_ITEM); do \
+	   security find-generic-password -s "$$item" >/dev/null 2>&1 \
+	     || { security add-generic-password -a "$$USER" -s "$$item" -w "$$(openssl rand -hex 32)" \
+	          && echo "Created $$item in Keychain."; }; \
+	 done
+
 # Optional access from your own devices through Tailscale (SETUP.md, "Phone access with
 # Tailscale"). The tailscale service starts only when its auth key is in Keychain.
 TS_ITEM := rental-agent-tailscale-authkey
@@ -107,7 +122,7 @@ init-tailscale:  ## One time: store a Tailscale auth key in Keychain, then run m
 	  && echo "Tailscale auth key already in Keychain." \
 	  || { echo "Paste your Tailscale auth key:"; security add-generic-password -a "$$USER" -s $(TS_ITEM) -w; }
 
-up: tls-cert  ## Build and start the web UI at https://localhost:8080 (and Tailscale, if set up)
+up: tls-cert phoenix-keys  ## Build and start the web UI at https://localhost:8080 (and Tailscale, if set up)
 	@TAILSCALE_AUTHKEY="$$(security find-generic-password -s $(TS_ITEM) -w 2>/dev/null)"; \
 	 if [ -n "$$TAILSCALE_AUTHKEY" ]; then \
 	   export TAILSCALE_AUTHKEY COMPOSE_PROFILES=tailscale; \
@@ -117,8 +132,15 @@ up: tls-cert  ## Build and start the web UI at https://localhost:8080 (and Tails
 	 RENTAL_UI_PASSWORD="$$(security find-generic-password -s $(PW_ITEM) -w)" \
 	 RENTAL_UI_USERNAME="$$(security find-generic-password -s $(USER_ITEM) -w)" \
 	 RENTAL_TLS_DIR="$(RENTAL_TLS_DIR)" \
+	 PHOENIX_SECRET="$$(security find-generic-password -s $(PHX_SECRET_ITEM) -w)" \
+	 PHOENIX_ADMIN_SECRET="$$(security find-generic-password -s $(PHX_KEY_ITEM) -w)" \
+	 PHOENIX_ADMIN_PASSWORD="$$(security find-generic-password -s $(PHX_ADMIN_ITEM) -w)" \
 	 docker compose up -d --build
+	@# Runs inside the app container, which already holds the login as Docker secrets.
+	@docker exec rental-agent python -m rental_agent phoenix-login \
+	  || echo "Traces are still recorded. Run make up again to set the Phoenix login."
 	@echo "Open https://localhost:8080 (the browser warns once about the self-signed certificate)"
+	@echo "Traces of every Claude call: http://localhost:6006 (same email and password)"
 
 down:  ## Stop the web UI (data and secrets are kept)
 	docker compose down

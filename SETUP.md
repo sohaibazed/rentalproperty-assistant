@@ -375,14 +375,56 @@ Restart with `make up` after changing code, templates or prompts.
 | LLCs, properties, rent, expenses, leases, research, document text, chats, job runs | Supabase |
 | `memory/` (your rules) | Folder on your Mac |
 | `artifacts/` (reports, leases, tax files, receipts, chat uploads) | Folder on your Mac |
+| `traces/` (a trace of every Claude call; see [Traces](#traces)) | Folder on your Mac |
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
 | Encrypted secrets, chat session files | Docker volume `rental-data` |
-| Encryption key, login email and password, Tailscale auth key (optional) | macOS Keychain |
+| Encryption key, login email and password, Phoenix's three secrets, Tailscale auth key (optional) | macOS Keychain |
 | Tailscale machine registration (optional) | Docker volume `tailscale-state` |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
-`memory/`, `artifacts/`, `reference/` and `data/` are excluded from git and from the Docker image.
+`memory/`, `artifacts/`, `traces/`, `reference/` and `data/` are excluded from git and from the
+Docker image.
+
+### Traces
+
+`make up` also starts [Arize Phoenix](https://phoenix.arize.com), a trace viewer, in its own
+container. Open **http://localhost:6006**, sign in, and choose the `rental-agent` project.
+
+Sign in with the **same email and password as the web UI**. `make up` copies them into a
+Phoenix account after each start.
+
+| You see | What it holds |
+|---|---|
+| `job <name>` | One job run: its parameters, summary and result. The run's number on the Jobs page is in its metadata |
+| `chat turn` | One message you sent in the chat and the reply. **Sessions** shows a whole chat together |
+| `email <id>` | One email of an email sync: the Gmail fetch and the Claude call that read it |
+| `gmail search`, `gmail get message`, `gmail get attachment` | Each Gmail call: the search text, and what came back |
+| `ClaudeAgentSDK.query` | One Claude call: prompt, reply, model, tokens and cost |
+| Under a Claude call | Each tool Claude used (your records, WebSearch, WebFetch, research subagents), with its input and output |
+
+- **Where:** Phoenix keeps everything in `traces/phoenix.db` on your Mac. Nothing is sent
+  anywhere else, and Phoenix's own usage statistics are turned off.
+- **Private data:** the traces hold full prompts and replies: lease text, tenant names, email
+  bodies. They are not encrypted, like `artifacts/`.
+- **Login:** the Phoenix page is open to this Mac only (not your network, not Tailscale) and
+  asks for the login above. The app sends its traces with a key of its own. `make up` creates
+  that key and two more random secrets in Keychain (`rental-agent-phoenix-api-key`,
+  `rental-agent-phoenix-secret`, `rental-agent-phoenix-admin-password`); you never type them.
+- **Changing the password or email:** change it in Keychain as for the web UI and run
+  `make up`; Phoenix follows. Don't change the password on Phoenix's own profile page: the
+  next `make up` sets it back. After a changed email, the account with the old email stays
+  in Phoenix until you delete it under **Settings** there.
+- **The built-in account:** Phoenix always has an `admin@localhost` account that can't be
+  removed. It has a random password, kept in Keychain, and you don't need it.
+- **Secrets in the container:** Phoenix takes its secrets from environment variables only, so
+  `docker inspect rental-agent-phoenix` on this Mac shows them. The app's own secrets are
+  files, as before.
+- **Kept forever:** Phoenix does not delete old traces. To start over, run `make down`, delete
+  `traces/phoenix.db*`, and run `make up`.
+- **Turn it off:** remove `PHOENIX_COLLECTOR_ENDPOINT` from `docker-compose.yml`.
+- **From the command line:** `make` jobs that run on your Mac are traced only when you set
+  `PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006` and `PHOENIX_API_KEY` (see `.env.example`).
 
 ### Backup and restore
 
@@ -395,6 +437,7 @@ Jobs page. Each zip is a full copy and restores by itself:
 | `db/<table>.csv` | Every database table, all read at the same moment |
 | `artifacts/` | Reports, leases, receipts and chat uploads |
 | `memory/` | `memory.md` |
+| `traces/phoenix.db` | The trace store, copied as one snapshot while Phoenix runs |
 | `manifest.json` | Row counts and checksums, checked after each backup and before a restore |
 
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
@@ -424,6 +467,25 @@ To restore, for example into a new Supabase project:
 The tables load in one transaction: if anything fails, the database stays empty. Files that
 are already on disk with other content are kept and listed; add `OVERWRITE=1` to replace
 them. To get back a single file, open the zip in Finder instead.
+
+The restore does not put back the traces, because Phoenix must be stopped while its file is
+replaced. To put them back:
+
+```bash
+docker compose stop phoenix
+```
+
+```bash
+rm -f traces/phoenix.db traces/phoenix.db-wal traces/phoenix.db-shm
+```
+
+```bash
+unzip artifacts/backups/rental-backup-YYYY-MM-DD.zip 'traces/*'
+```
+
+```bash
+docker compose start phoenix
+```
 
 ## 9. Troubleshooting
 

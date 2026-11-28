@@ -24,7 +24,7 @@ COPY agent-plugin ./agent-plugin
 RUN uv sync --frozen --no-dev
 
 RUN useradd --create-home --uid 1000 agent \
- && mkdir -p /data /app/artifacts /app/reference /app/memory \
+ && mkdir -p /data /app/artifacts /app/reference /app/memory /app/traces \
  && chown agent /data /app/artifacts /app/memory
 USER agent
 
@@ -34,7 +34,8 @@ ENV PATH=/app/.venv/bin:$PATH \
     RENTAL_REFERENCE_DIR=/app/reference \
     RENTAL_EMAIL_SOURCES=/app/config/email_sources.toml \
     RENTAL_MODELS_FILE=/app/config/models.toml \
-    RENTAL_MEMORY_FILE=/app/memory/memory.md
+    RENTAL_MEMORY_FILE=/app/memory/memory.md \
+    RENTAL_TRACES_DIR=/app/traces
 
 EXPOSE 8080
 # The check only asks "is the server answering", from inside the container, so it does not

@@ -4,6 +4,7 @@
 .env*
 data/
 artifacts/
+traces/
 reference/
 memory/
 tests/

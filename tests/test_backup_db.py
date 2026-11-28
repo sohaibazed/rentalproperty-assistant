@@ -2,6 +2,7 @@
 role, the restore is loaded as the admin (needs supabase/schema.sql applied)."""
 
 import os
+import sqlite3
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 
@@ -82,6 +83,25 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
                             ).fetchone()[0] == 4
         assert conn.execute("insert into tenants (full_name) values ('New') returning id"
                             ).fetchone()[0] == 3
+
+
+def test_traces_go_into_the_backup_and_restore_leaves_them_in_the_zip(seeded, tmp_path):
+    artifacts, memory = seeded
+    traces = tmp_path / "traces"
+    traces.mkdir()
+    store = sqlite3.connect(traces / "phoenix.db")
+    store.execute("create table spans (name text)")
+    store.commit()
+    store.close()
+
+    made = backup.create(DB, artifacts, memory, TODAY, traces)
+    assert made.files == 3
+    with zipfile.ZipFile(made.path) as zf:
+        assert "traces/phoenix.db" in zf.namelist()
+
+    admin(f"truncate {TABLES} restart identity cascade")
+    result = backup.restore(made.path, ADMIN, tmp_path / "new/a", tmp_path / "new/m")
+    assert result.traces_skipped and result.written == 2
 
 
 def test_same_day_backup_replaces_the_file_and_leaves_no_partial(seeded):
