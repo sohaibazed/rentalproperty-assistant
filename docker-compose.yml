@@ -1,8 +1,11 @@
 # Start with `make up`. It passes ~/.config/rental-agent/rental.env to Compose with
 # --env-file; every ${NAME} below comes from that file (`make init-env` creates it).
 
-# A fixed project name: volumes and the network are the same ones whether you run `make up`
-# from the main checkout or from a git worktree in another folder.
+# Nothing is kept in a Docker volume: every folder below is on your Mac, so removing the
+# containers, or all of Docker's volumes, loses nothing.
+
+# A fixed project name: the containers and the network are the same ones whether you run
+# `make up` from the main checkout or from a git worktree in another folder.
 name: rentalpropertyagent
 
 services:
@@ -22,10 +25,10 @@ services:
       - rental_tls_cert
       - rental_tls_key
     volumes:
-      # The folder with rental.env: the login, and the secrets you save on the Settings page.
-      # Read-write, because the Settings page and "Connect Gmail" save into that file.
+      # ~/.config/rental-agent on your Mac. It holds rental.env (the login, and the secrets
+      # you save on the Settings page) and data/ (the chat's session files). Read-write,
+      # because the Settings page, "Connect Gmail" and the chat save into it.
       - ${RENTAL_CONFIG_DIR:?run make up}:/config/rental-agent
-      - rental-data:/data              # the chat's session files; safe to lose
       - ./artifacts:/app/artifacts     # reports, leases, receipts (shared with your Mac)
       - ./reference:/app/reference:ro
       - ./config:/app/config:ro        # email_sources.toml, models.toml
@@ -33,7 +36,7 @@ services:
       - ./prompts:/app/prompts         # agent-prompts.md (editable on the Prompts page)
       - ./traces:/app/traces:ro        # Phoenix's trace store; read only, for the daily backup
     # The app runs as a non-root user that can't modify its own code (root-owned) and only
-    # writes to /data, the env file's folder, artifacts/, memory/ and prompts/.
+    # writes to the env file's folder, artifacts/, memory/ and prompts/.
     tmpfs:
       - /tmp
       - /home/agent
@@ -90,7 +93,8 @@ services:
     secrets:
       - tailscale_authkey
     volumes:
-      - tailscale-state:/var/lib/tailscale
+      # The machine's registration with your tailnet, in a folder on your Mac.
+      - ${RENTAL_CONFIG_DIR:?run make up}/tailscale:/var/lib/tailscale
       - ./config/tailscale:/config:ro
     depends_on:
       rental-agent:
@@ -109,6 +113,3 @@ secrets:
   rental_tls_key:
     file: ${RENTAL_CONFIG_DIR:?run make up}/tls/key.pem
 
-volumes:
-  rental-data:
-  tailscale-state:

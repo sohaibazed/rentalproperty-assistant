@@ -37,7 +37,8 @@ def _path(name: str, default: str) -> Path:
 
 
 def data_dir() -> Path:
-    """Local app state: the chat's SDK session files. Safe to lose."""
+    """Local app state: the chat's SDK session files. Safe to lose. In Docker this is
+    ~/.config/rental-agent/data on the Mac, not a Docker volume."""
     return _path("RENTAL_DATA_DIR", "./data")
 
 

@@ -129,7 +129,7 @@ need Tailscale installed on the Mac itself.
    **MagicDNS** and **HTTPS Certificates**.
 2. On the **Keys** page (under Settings), generate an **auth key**. Leave **Reusable** and
    **Ephemeral** off. The key is used once, to register the container; the registration is
-   then kept in the Docker volume `tailscale-state`.
+   then kept in `~/.config/rental-agent/tailscale/` on your Mac.
 3. Open the env file. Its top has two lines for Tailscale: put your key in the first and
    remove the `# ` from both, so they read:
 
@@ -386,8 +386,9 @@ Restart with `make up` after changing code, templates or prompts.
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
 | Every secret and login: database URL, Claude key, Gmail connection, login email and password, Phoenix's secrets, Tailscale auth key (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
-| Chat session files (safe to lose) | Docker volume `rental-data` |
-| Tailscale machine registration (optional) | Docker volume `tailscale-state` |
+| Chat session files (safe to lose) | `~/.config/rental-agent/data/` on your Mac |
+| Tailscale machine registration (optional) | `~/.config/rental-agent/tailscale/` on your Mac |
+| Docker volumes | None. Removing the containers or Docker's volumes loses nothing. |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
 `memory/`, `artifacts/`, `traces/`, `reference/` and `data/` are excluded from git and from the
@@ -448,8 +449,9 @@ Jobs page. Each zip is a full copy and restores by itself:
 
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
 - **Alerts:** the Dashboard shows a failed backup, or no backup for more than 3 days.
-- **Not in the zip:** `reference/` and `config/` (your own files), the Docker volumes and the
-  env file (`~/.config/rental-agent/rental.env`). Keep the env file in your Mac's own backup.
+- **Not in the zip:** `reference/` and `config/` (your own files) and `~/.config/rental-agent/` (the
+  env file, the chat's session files, the Tailscale registration). Keep that folder in your
+  Mac's own backup.
 - **Not encrypted:** the zip holds tenant, LLC and lease details in plain text, like the rest
   of `artifacts/`. The backups sit on the same disk as the app, so keep that folder in your
   Mac's own backup (Time Machine or iCloud).

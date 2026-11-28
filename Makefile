@@ -57,7 +57,8 @@ restore-backup:  ## Load a backup into an empty database: RESTORE_DB_URL=... mak
 # ~/.config/rental-agent/rental.env (see src/rental_agent/envfile.py). `make init-env` creates
 # it. Docker Compose reads it, and the app container mounts its folder, so what you save on
 # the Settings page lands in the same file. Nothing is kept in Keychain or in a Docker volume.
-# The HTTPS certificate is in the same folder, under tls/.
+# The HTTPS certificate is in the same folder, under tls/, next to data/ (the chat's session
+# files) and tailscale/ (the Tailscale registration). No Docker volume is used.
 RENTAL_CONFIG_DIR ?= $(HOME)/.config/rental-agent
 RENTAL_ENV_FILE := $(RENTAL_CONFIG_DIR)/rental.env
 RENTAL_TLS_DIR := $(RENTAL_CONFIG_DIR)/tls
@@ -87,6 +88,9 @@ env-file:
 	@test -f "$(RENTAL_ENV_FILE)" || { echo "No $(RENTAL_ENV_FILE). Run make init-env first."; exit 1; }
 
 up: env-file tls-cert  ## Build and start the web UI at https://localhost:8080 (and Tailscale, if set up)
+	@# Created here, owner-only, so Docker does not create them with open permissions.
+	@mkdir -p "$(RENTAL_CONFIG_DIR)/data" "$(RENTAL_CONFIG_DIR)/tailscale" \
+	  && chmod 700 "$(RENTAL_CONFIG_DIR)/data" "$(RENTAL_CONFIG_DIR)/tailscale"
 	$(COMPOSE) up -d --build
 	@# Runs inside the app container, which reads the login from the mounted env file.
 	@docker exec rental-agent python -m rental_agent phoenix-login \
