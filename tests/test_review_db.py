@@ -8,7 +8,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import categories, chat, db, statement_import
@@ -54,7 +53,7 @@ def client(tmp_path, monkeypatch):
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
     app = create_app(store=store, manager=JobManager(store), chats=ChatManager(store))
     with TestClient(app) as c:

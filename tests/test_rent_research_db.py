@@ -7,7 +7,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import runner
@@ -102,7 +101,7 @@ def test_save_dry_run_from_the_run_page(seeded, tmp_path, monkeypatch):
     from rental_agent.web.jobs import JobManager
     from rental_agent.web.secrets import SecretStore
 
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
     with psycopg.connect(ADMIN, autocommit=True) as conn:
         conn.execute("truncate claude_usage, job_runs restart identity")

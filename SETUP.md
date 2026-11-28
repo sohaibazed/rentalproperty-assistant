@@ -64,7 +64,7 @@ and Claude does the reading, research and extraction.
 ## 1. What you need
 
 - A Mac with [Docker Desktop](https://www.docker.com/products/docker-desktop/) running.
-- [`uv`](https://docs.astral.sh/uv/) (used once by `make init-keys`): `brew install uv`.
+- [`uv`](https://docs.astral.sh/uv/) (used once by `make init-env`): `brew install uv`.
 - Accounts: [Supabase](https://supabase.com) (free plan is fine),
   [Google Cloud](https://console.cloud.google.com) (free), and either an
   [Anthropic API key](https://console.anthropic.com) or a Claude subscription with
@@ -75,16 +75,27 @@ and Claude does the reading, research and extraction.
 From the project folder:
 
 ```bash
-make init-keys
+make init-env
 ```
 
-This runs once. It stores three things in your macOS Keychain:
+This runs once. It asks for the email and password you will sign in with, and creates the
+**env file**, `~/.config/rental-agent/rental.env`. That one file holds every secret and login:
 
-| Keychain item | What it is |
+| In the env file | What it is |
 |---|---|
-| `rental-agent-secret-key` | Random key that encrypts the secrets you enter in the app. Generated for you. |
-| `rental-agent-ui-password` | The password you sign in with. You choose it. |
-| `rental-agent-ui-username` | The email you sign in with. You type it. |
+| `RENTAL_UI_USERNAME`, `RENTAL_UI_PASSWORD` | The email and password you sign in with. You choose them. |
+| `RENTAL_SECRET_KEY`, `PHOENIX_SECRET`, `PHOENIX_API_KEY`, `PHOENIX_ADMIN_PASSWORD` | Random values the app and the trace viewer need. Generated for you. |
+| `RENTAL_DB_URL`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_CLIENT_CONFIG`, `GMAIL_TOKEN` | What you save later on the **Settings** page (sections 3 to 5). |
+
+- **Plain text.** The file is not encrypted. Anyone who can read it has your database, your
+  Claude key and your password. It is readable by your Mac user only, and it is outside the
+  project folder, so it can't be committed to git. Keep it out of shared or synced folders.
+- **One file, wherever you start from.** It is not in a Docker volume, so removing volumes or
+  starting the app from another copy of the project never loses your settings.
+- **Editing it.** The Settings page saves into it. You can also edit it by hand: one
+  `NAME='value'` per line, in single quotes (a value can't hold a single quote), then run
+  `make up`. To change your login email or password, edit those two lines.
+- **Back it up.** It is not in the app's own backup. Your Mac's backup (Time Machine) covers it.
 
 Then build and start:
 
@@ -93,13 +104,11 @@ make up
 ```
 
 Open <https://localhost:8080> and sign in. The app only listens on your Mac (`127.0.0.1`).
-Other commands: `make down` (stop), `make logs` (follow logs),
-`make set-login-email EMAIL=you@example.com` (change the sign-in email, then `make up`).
-Run `make up` again after pulling new code.
+Other commands: `make down` (stop), `make logs` (follow logs).
+Run `make up` again after pulling new code or editing the env file.
 
 **The certificate warning.** The app uses HTTPS with a self-signed certificate: the first
-`make up` creates it in `~/.config/rental-agent/tls/` (set `RENTAL_TLS_DIR` to use another
-folder). No certificate authority vouches for it, so your browser says the connection is not
+`make up` creates it in `~/.config/rental-agent/tls/`, next to the env file. No certificate authority vouches for it, so your browser says the connection is not
 private. Continue anyway: **Advanced → Proceed to localhost** in Chrome, **Show Details →
 visit this website** in Safari. The browser asks again from time to time. The old
 `http://localhost:8080` address no longer answers, so update your bookmark.
@@ -121,14 +130,15 @@ need Tailscale installed on the Mac itself.
 2. On the **Keys** page (under Settings), generate an **auth key**. Leave **Reusable** and
    **Ephemeral** off. The key is used once, to register the container; the registration is
    then kept in the Docker volume `tailscale-state`.
-3. Store the key in Keychain (item `rental-agent-tailscale-authkey`), then start:
+3. Open the env file. Its top has two lines for Tailscale: put your key in the first and
+   remove the `# ` from both, so they read:
 
-   ```bash
-   make init-tailscale
-   make up
+   ```
+   TAILSCALE_AUTHKEY='tskey-auth-...'
+   COMPOSE_PROFILES='tailscale'
    ```
 
-   `make up` starts the container only when that Keychain item exists. Check it with
+   Then run `make up`. It starts the container only when both lines are there. Check it with
    `docker logs rental-agent-tailscale`. The machine `rental-agent` appears on the
    **Machines** page; its full name there is the address to open. In its menu, choose
    **Disable key expiry**, or it signs out after 180 days.
@@ -137,12 +147,9 @@ need Tailscale installed on the Mac itself.
    while the certificate is issued. Sign in to the app as usual.
 
 **Connect Gmail** in Settings only works from `https://localhost:8080`, because Google sends
-the browser back to that address. To turn phone access off, delete the Keychain item, run
-`make up` and `docker rm -f rental-agent-tailscale`, and remove the machine in the admin
-console.
-
-> Don't lose the Keychain item `rental-agent-secret-key`. Without it the app can't read the
-> secrets you saved in Settings, and you'd have to enter them again.
+the browser back to that address. To turn phone access off, put `# ` back in front of the
+two lines in the env file, run `make up` and `docker rm -f rental-agent-tailscale`, and
+remove the machine in the admin console.
 
 The rest of the setup happens on the **Settings** page.
 
@@ -378,8 +385,8 @@ Restart with `make up` after changing code, templates or prompts.
 | `traces/` (a trace of every Claude call; see [Traces](#traces)) | Folder on your Mac |
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
-| Encrypted secrets, chat session files | Docker volume `rental-data` |
-| Encryption key, login email and password, Phoenix's three secrets, Tailscale auth key (optional) | macOS Keychain |
+| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Phoenix's secrets, Tailscale auth key (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
+| Chat session files (safe to lose) | Docker volume `rental-data` |
 | Tailscale machine registration (optional) | Docker volume `tailscale-state` |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
@@ -408,18 +415,17 @@ Phoenix account after each start.
 - **Private data:** the traces hold full prompts and replies: lease text, tenant names, email
   bodies. They are not encrypted, like `artifacts/`.
 - **Login:** the Phoenix page is open to this Mac only (not your network, not Tailscale) and
-  asks for the login above. The app sends its traces with a key of its own. `make up` creates
-  that key and two more random secrets in Keychain (`rental-agent-phoenix-api-key`,
-  `rental-agent-phoenix-secret`, `rental-agent-phoenix-admin-password`); you never type them.
-- **Changing the password or email:** change it in Keychain as for the web UI and run
-  `make up`; Phoenix follows. Don't change the password on Phoenix's own profile page: the
+  asks for the login above. The app sends its traces with a key of its own, `PHOENIX_API_KEY`
+  in the env file; `make init-env` generated it and Phoenix's two other secrets.
+- **Changing the password or email:** change it in the env file and run `make up`; Phoenix
+  follows. Don't change the password on Phoenix's own profile page: the
   next `make up` sets it back. After a changed email, the account with the old email stays
   in Phoenix until you delete it under **Settings** there.
 - **The built-in account:** Phoenix always has an `admin@localhost` account that can't be
-  removed. It has a random password, kept in Keychain, and you don't need it.
+  removed. It has a random password (`PHOENIX_ADMIN_PASSWORD` in the env file), and you don't need it.
 - **Secrets in the container:** Phoenix takes its secrets from environment variables only, so
-  `docker inspect rental-agent-phoenix` on this Mac shows them. The app's own secrets are
-  files, as before.
+  `docker inspect rental-agent-phoenix` on this Mac shows them. The app reads its own from
+  the env file.
 - **Kept forever:** Phoenix does not delete old traces. To start over, run `make down`, delete
   `traces/phoenix.db*`, and run `make up`.
 - **Turn it off:** remove `PHOENIX_COLLECTOR_ENDPOINT` from `docker-compose.yml`.
@@ -442,8 +448,8 @@ Jobs page. Each zip is a full copy and restores by itself:
 
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
 - **Alerts:** the Dashboard shows a failed backup, or no backup for more than 3 days.
-- **Not in the zip:** `reference/` and `config/` (your own files), the Docker volume and the
-  Keychain items. After a loss, enter the keys again on the Settings page.
+- **Not in the zip:** `reference/` and `config/` (your own files), the Docker volumes and the
+  env file (`~/.config/rental-agent/rental.env`). Keep the env file in your Mac's own backup.
 - **Not encrypted:** the zip holds tenant, LLC and lease details in plain text, like the rest
   of `artifacts/`. The backups sit on the same disk as the app, so keep that folder in your
   Mac's own backup (Time Machine or iCloud).
@@ -491,10 +497,10 @@ docker compose start phoenix
 
 | Problem | Fix |
 |---|---|
-| `make up` says a variable isn't set | Run `make init-keys` first. |
+| `make up` says there is no env file, or a variable isn't set | Run `make init-env` first. |
 | The browser says the connection is not private | Expected: the certificate is self-signed (section 2). Continue to the site. |
 | `http://localhost:8080` shows an error or an empty response | The app answers only on `https://localhost:8080`. |
-| Can't sign in | `make set-login-email EMAIL=...` to fix the email. To reset the password, delete the Keychain item `rental-agent-ui-password` in Keychain Access, run `make init-keys`, then `make up`. |
+| Can't sign in | Check `RENTAL_UI_USERNAME` and `RENTAL_UI_PASSWORD` in `~/.config/rental-agent/rental.env`, correct them there, then run `make up`. |
 | "Can't reach the database" | Use the **Session pooler** URL with user `rental_agent.<project-ref>` (section 3.4), URL-encode special characters, and check the project isn't paused. |
 | "Tenant or user not found" | The username is missing its project ref: it must be `rental_agent.<project-ref>`, not just `rental_agent`. |
 | "permission denied", "relation ... does not exist" or "The database is missing a newer table or column" | Run [`supabase/schema.sql`](supabase/schema.sql) again (section 3.2), for example after pulling a newer version. |

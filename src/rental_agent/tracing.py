@@ -18,14 +18,15 @@ import json
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
 
 from openinference.instrumentation import using_session
 from opentelemetry import trace
 
+from rental_agent import config
+
 ENDPOINT_VAR = "PHOENIX_COLLECTOR_ENDPOINT"
-API_KEY_VAR = "PHOENIX_API_KEY"    # or PHOENIX_API_KEY_FILE, a Docker secret; Phoenix needs a login
+API_KEY_VAR = "PHOENIX_API_KEY"    # in the env file; Phoenix refuses traces sent without it
 PROJECT = "rental-agent"
 MAX_CHARS = 20_000                 # per input or output written by span(); longer text is cut
 
@@ -54,7 +55,7 @@ def setup() -> bool:
         project_name=PROJECT,
         endpoint=f"{endpoint.rstrip('/')}/v1/traces",
         protocol="http/protobuf",
-        api_key=_api_key(),
+        api_key=config.setting(API_KEY_VAR),
         batch=True,                # sent in the background; a slow Phoenix never slows a job
         verbose=False,
     )
@@ -84,15 +85,6 @@ def set_output(current: trace.Span, output: Any, *, ok: bool = True) -> None:
     """Record what the span produced. `ok=False` marks it as failed without an exception."""
     current.set_attribute("output.value", _text(output))
     current.set_status(trace.StatusCode.OK if ok else trace.StatusCode.ERROR)
-
-
-def _api_key() -> str | None:
-    """The key Phoenix asks for, from the environment or the file a Docker secret is in."""
-    if key := os.environ.get(API_KEY_VAR):
-        return key
-    if path := os.environ.get(f"{API_KEY_VAR}_FILE"):
-        return Path(path).read_text().strip() or None
-    return None
 
 
 @contextmanager

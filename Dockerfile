@@ -35,7 +35,8 @@ ENV PATH=/app/.venv/bin:$PATH \
     RENTAL_EMAIL_SOURCES=/app/config/email_sources.toml \
     RENTAL_MODELS_FILE=/app/config/models.toml \
     RENTAL_MEMORY_FILE=/app/memory/memory.md \
-    RENTAL_TRACES_DIR=/app/traces
+    RENTAL_TRACES_DIR=/app/traces \
+    RENTAL_ENV_FILE=/config/rental-agent/rental.env
 
 EXPOSE 8080
 # The check only asks "is the server answering", from inside the container, so it does not

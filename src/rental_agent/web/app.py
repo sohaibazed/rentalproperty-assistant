@@ -40,7 +40,7 @@ from rental_agent import (
     renewal,
     runner,
 )
-from rental_agent.config import MODELS, artifacts_dir, env_or_file, reference_dir
+from rental_agent.config import MODELS, artifacts_dir, reference_dir, setting
 from rental_agent.jobs import rent_research
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date
 from rental_agent.web import chat_views, move_out_views, review_views
@@ -60,11 +60,11 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
     store = store or SecretStore.from_env()
     manager = manager or JobManager(store)
     chats = chats or chat_views.ChatManager(store)
-    password = env_or_file("RENTAL_UI_PASSWORD")
-    username = (env_or_file("RENTAL_UI_USERNAME") or "").strip().lower()
+    password = setting("RENTAL_UI_PASSWORD")
+    username = (setting("RENTAL_UI_USERNAME") or "").strip().lower()
     if not password or not username:
         raise RuntimeError("RENTAL_UI_USERNAME and RENTAL_UI_PASSWORD must be set; "
-                           "run `make init-keys`, then `make up`")
+                           "run `make init-env`, then `make up`")
     public_url = os.environ.get("RENTAL_PUBLIC_URL", "http://localhost:8080").rstrip("/")
     public = urlparse(public_url)
     if public.scheme == "http" and public.hostname in ("localhost", "127.0.0.1"):
@@ -80,9 +80,9 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         task.cancel()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    # Session cookies are signed with a key derived from the secrets key, so logins survive
-    # restarts; a random key is used if none is configured (tests).
-    secret_key = env_or_file("RENTAL_SECRET_KEY")
+    # Session cookies are signed with a key derived from RENTAL_SECRET_KEY (in the env file),
+    # so logins survive restarts; a random key is used if none is configured (tests).
+    secret_key = setting("RENTAL_SECRET_KEY")
     session_key = hashlib.sha256(b"session:" + secret_key.encode()).hexdigest() if secret_key \
         else pysecrets.token_hex(32)
     templates = Jinja2Templates(directory=HERE / "templates")

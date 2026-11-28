@@ -1,11 +1,11 @@
 # Entry points for setup, checks, and each agent job.
-# Secrets come from the environment; see .env.example.
+# Secrets come from ~/.config/rental-agent/rental.env (make init-env) or the environment.
 
 PY := uv run python -m rental_agent
 
 .PHONY: setup test lint gmail-auth sync-email sync-email-dry tax-report generate-lease research-rent \
-        tax-protest reference-sql import-document backup restore-backup init-keys set-login-email \
-        tls-cert phoenix-keys init-tailscale up down logs
+        tax-protest reference-sql import-document backup restore-backup \
+        init-env env-file tls-cert up down logs
 
 setup:  ## Create .venv and install dependencies
 	uv sync
@@ -53,37 +53,22 @@ restore-backup:  ## Load a backup into an empty database: RESTORE_DB_URL=... mak
 	docker exec -e RESTORE_DB_URL rental-agent python -m rental_agent restore-backup "/app/$(FILE)" $(if $(OVERWRITE),--overwrite)
 
 # --- Web UI in Docker ---------------------------------------------------------------------
-# The encryption key and UI password live in your macOS Keychain and reach the container as
-# Docker secrets (files under /run/secrets), not as environment variables. The login email
-# is also kept in Keychain (it's personal, so not in this repo) and passed as a plain variable.
-KEY_ITEM := rental-agent-secret-key
-PW_ITEM := rental-agent-ui-password
-USER_ITEM := rental-agent-ui-username
+# Every secret and login is in one plain-text file on this Mac, outside the repo:
+# ~/.config/rental-agent/rental.env (see src/rental_agent/envfile.py). `make init-env` creates
+# it. Docker Compose reads it, and the app container mounts its folder, so what you save on
+# the Settings page lands in the same file. Nothing is kept in Keychain or in a Docker volume.
+# The HTTPS certificate is in the same folder, under tls/.
+RENTAL_CONFIG_DIR ?= $(HOME)/.config/rental-agent
+RENTAL_ENV_FILE := $(RENTAL_CONFIG_DIR)/rental.env
+RENTAL_TLS_DIR := $(RENTAL_CONFIG_DIR)/tls
+COMPOSE := RENTAL_CONFIG_DIR="$(RENTAL_CONFIG_DIR)" docker compose --env-file "$(RENTAL_ENV_FILE)"
 
-init-keys:  ## One time: create the encryption key and choose a login email + password (Keychain)
-	@security find-generic-password -s $(KEY_ITEM) >/dev/null 2>&1 \
-	  && echo "Encryption key already in Keychain." \
-	  || security add-generic-password -a "$$USER" -s $(KEY_ITEM) \
-	       -w "$$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
-	@security find-generic-password -s $(PW_ITEM) >/dev/null 2>&1 \
-	  && echo "UI password already in Keychain." \
-	  || { echo "Choose a password for the web UI:"; security add-generic-password -a "$$USER" -s $(PW_ITEM) -w; }
-	@security find-generic-password -s $(USER_ITEM) >/dev/null 2>&1 \
-	  && echo "Login email already in Keychain." \
-	  || { read -r -p "Login email for the web UI: " email \
-	       && security add-generic-password -a "$$USER" -s $(USER_ITEM) -w "$$email"; }
+init-env:  ## One time: create the env file (asks for a login email + password, generates the rest)
+	@RENTAL_ENV_FILE="$(RENTAL_ENV_FILE)" $(PY) init-env
 
-set-login-email:  ## Change the login email: make set-login-email EMAIL=you@example.com
-	@test -n "$(EMAIL)" || { echo "Usage: make set-login-email EMAIL=you@example.com"; exit 1; }
-	@security add-generic-password -U -a "$$USER" -s $(USER_ITEM) -w "$(EMAIL)"
-	@echo "Login email saved. Run make up to apply it."
-
-# HTTPS uses a self-signed certificate for localhost. The certificate and its private key are
-# files in a folder outside this repo (set RENTAL_TLS_DIR to move it) and reach the container
-# as Docker secrets. The key is not a login secret: it only encrypts the connection between
-# your browser and the app on this Mac.
-RENTAL_TLS_DIR ?= $(HOME)/.config/rental-agent/tls
-
+# HTTPS uses a self-signed certificate for localhost. The certificate and its private key
+# reach the container as Docker secrets. The key is not a login secret: it only encrypts the
+# connection between your browser and the app on this Mac.
 tls-cert:  ## Create the self-signed HTTPS certificate if there is none (make up runs this)
 	@if [ -f "$(RENTAL_TLS_DIR)/cert.pem" ] && [ -f "$(RENTAL_TLS_DIR)/key.pem" ]; then \
 	   echo "HTTPS certificate already in $(RENTAL_TLS_DIR)."; \
@@ -98,52 +83,19 @@ tls-cert:  ## Create the self-signed HTTPS certificate if there is none (make up
 	   echo "Created a self-signed HTTPS certificate in $(RENTAL_TLS_DIR), valid for 825 days."; \
 	 fi
 
-# Phoenix (the trace viewer) needs three random secrets: one signs its login sessions, one
-# is the key the app sends its traces with, and one is the password of Phoenix's built-in
-# admin@localhost account. All three live in Keychain; you never type them. You sign in to
-# Phoenix with your web UI email and password (see the end of `up`).
-PHX_SECRET_ITEM := rental-agent-phoenix-secret
-PHX_KEY_ITEM := rental-agent-phoenix-api-key
-PHX_ADMIN_ITEM := rental-agent-phoenix-admin-password
+env-file:
+	@test -f "$(RENTAL_ENV_FILE)" || { echo "No $(RENTAL_ENV_FILE). Run make init-env first."; exit 1; }
 
-phoenix-keys:  ## Create Phoenix's three secrets in Keychain if there are none (make up runs this)
-	@for item in $(PHX_SECRET_ITEM) $(PHX_KEY_ITEM) $(PHX_ADMIN_ITEM); do \
-	   security find-generic-password -s "$$item" >/dev/null 2>&1 \
-	     || { security add-generic-password -a "$$USER" -s "$$item" -w "$$(openssl rand -hex 32)" \
-	          && echo "Created $$item in Keychain."; }; \
-	 done
-
-# Optional access from your own devices through Tailscale (SETUP.md, "Phone access with
-# Tailscale"). The tailscale service starts only when its auth key is in Keychain.
-TS_ITEM := rental-agent-tailscale-authkey
-
-init-tailscale:  ## One time: store a Tailscale auth key in Keychain, then run make up
-	@security find-generic-password -s $(TS_ITEM) >/dev/null 2>&1 \
-	  && echo "Tailscale auth key already in Keychain." \
-	  || { echo "Paste your Tailscale auth key:"; security add-generic-password -a "$$USER" -s $(TS_ITEM) -w; }
-
-up: tls-cert phoenix-keys  ## Build and start the web UI at https://localhost:8080 (and Tailscale, if set up)
-	@TAILSCALE_AUTHKEY="$$(security find-generic-password -s $(TS_ITEM) -w 2>/dev/null)"; \
-	 if [ -n "$$TAILSCALE_AUTHKEY" ]; then \
-	   export TAILSCALE_AUTHKEY COMPOSE_PROFILES=tailscale; \
-	   echo "Tailscale auth key found: starting the tailscale service too."; \
-	 fi; \
-	 RENTAL_SECRET_KEY="$$(security find-generic-password -s $(KEY_ITEM) -w)" \
-	 RENTAL_UI_PASSWORD="$$(security find-generic-password -s $(PW_ITEM) -w)" \
-	 RENTAL_UI_USERNAME="$$(security find-generic-password -s $(USER_ITEM) -w)" \
-	 RENTAL_TLS_DIR="$(RENTAL_TLS_DIR)" \
-	 PHOENIX_SECRET="$$(security find-generic-password -s $(PHX_SECRET_ITEM) -w)" \
-	 PHOENIX_ADMIN_SECRET="$$(security find-generic-password -s $(PHX_KEY_ITEM) -w)" \
-	 PHOENIX_ADMIN_PASSWORD="$$(security find-generic-password -s $(PHX_ADMIN_ITEM) -w)" \
-	 docker compose up -d --build
-	@# Runs inside the app container, which already holds the login as Docker secrets.
+up: env-file tls-cert  ## Build and start the web UI at https://localhost:8080 (and Tailscale, if set up)
+	$(COMPOSE) up -d --build
+	@# Runs inside the app container, which reads the login from the mounted env file.
 	@docker exec rental-agent python -m rental_agent phoenix-login \
 	  || echo "Traces are still recorded. Run make up again to set the Phoenix login."
 	@echo "Open https://localhost:8080 (the browser warns once about the self-signed certificate)"
 	@echo "Traces of every Claude call: http://localhost:6006 (same email and password)"
 
-down:  ## Stop the web UI (data and secrets are kept)
-	docker compose down
+down: env-file  ## Stop the web UI (your settings stay in the env file)
+	$(COMPOSE) down
 
-logs:  ## Follow the web UI's logs
-	docker compose logs -f
+logs: env-file  ## Follow the web UI's logs
+	$(COMPOSE) logs -f

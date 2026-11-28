@@ -7,7 +7,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import chat, runner
@@ -38,7 +37,7 @@ def client(tmp_path, monkeypatch):
         conn.execute("truncate chat_messages, chats, job_runs, expenses, rent_payments, lease_tenants, "
                      "leases, tenants, rent_research, properties restart identity cascade")
         conn.execute("insert into properties (address, city, zip) values ('12 Oak St', 'Plano', '75024')")
-    store = SecretStore(tmp_path / "data" / "secrets.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
 
     async def fake_turn(settings, *, model, text, files, session_id, history, on_text, on_status):

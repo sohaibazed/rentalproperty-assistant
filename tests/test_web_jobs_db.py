@@ -7,7 +7,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import db, runner
@@ -26,7 +25,7 @@ def manager(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path))
     with psycopg.connect(ADMIN, autocommit=True) as conn:
         conn.execute("truncate claude_usage, job_runs restart identity")
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
 
     async def fake(job, params, settings):

@@ -1,4 +1,10 @@
-# Start with `make up` (reads the key and password from your macOS Keychain).
+# Start with `make up`. It passes ~/.config/rental-agent/rental.env to Compose with
+# --env-file; every ${NAME} below comes from that file (`make init-env` creates it).
+
+# A fixed project name: volumes and the network are the same ones whether you run `make up`
+# from the main checkout or from a git worktree in another folder.
+name: rentalpropertyagent
+
 services:
   rental-agent:
     build: .
@@ -7,32 +13,27 @@ services:
     ports:
       - "127.0.0.1:8080:8080"          # this Mac only; not reachable from your network
     environment:
-      RENTAL_SECRET_KEY_FILE: /run/secrets/rental_secret_key
-      RENTAL_UI_PASSWORD_FILE: /run/secrets/rental_ui_password
-      RENTAL_UI_USERNAME: ${RENTAL_UI_USERNAME:?run make up}   # login email, from Keychain
       RENTAL_PUBLIC_URL: https://localhost:8080
       TZ: America/Chicago              # Plano, TX: the scheduler's "today"
       # Every Claude call, tool call and job run is sent to the phoenix service below.
       # Remove this line to turn tracing off.
       PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
-      PHOENIX_API_KEY_FILE: /run/secrets/phoenix_api_key   # lets the app send traces
     secrets:
-      - phoenix_api_key
-      - rental_secret_key
-      - rental_ui_password
       - rental_tls_cert
       - rental_tls_key
     volumes:
-      - rental-data:/data              # encrypted secrets file
+      # The folder with rental.env: the login, and the secrets you save on the Settings page.
+      # Read-write, because the Settings page and "Connect Gmail" save into that file.
+      - ${RENTAL_CONFIG_DIR:?run make up}:/config/rental-agent
+      - rental-data:/data              # the chat's session files; safe to lose
       - ./artifacts:/app/artifacts     # reports, leases, receipts (shared with your Mac)
       - ./reference:/app/reference:ro
       - ./config:/app/config:ro        # email_sources.toml, models.toml
       - ./memory:/app/memory           # memory.md: your standing rules (editable on the Memory page)
       - ./prompts:/app/prompts         # agent-prompts.md (editable on the Prompts page)
       - ./traces:/app/traces:ro        # Phoenix's trace store; read only, for the daily backup
-    # Not read_only: Compose can only create secrets from environment variables when the
-    # container filesystem is writable. The app runs as a non-root user that can't modify
-    # its own code (root-owned) and only writes to /data, artifacts/, memory/ and prompts/.
+    # The app runs as a non-root user that can't modify its own code (root-owned) and only
+    # writes to /data, the env file's folder, artifacts/, memory/ and prompts/.
     tmpfs:
       - /tmp
       - /home/agent
@@ -55,14 +56,13 @@ services:
       # Login required, for the page and for sending traces. Sign in with your web UI email
       # and password: `make up` copies them into a Phoenix account after each start.
       PHOENIX_ENABLE_AUTH: "true"
-      # Phoenix reads these three from environment variables only, not from secret files,
-      # so they show in `docker inspect rental-agent-phoenix` on this Mac. `make up` takes
-      # them from Keychain; they are never written to a file in this repo.
-      PHOENIX_SECRET: ${PHOENIX_SECRET:?run make up}                # signs login sessions
-      PHOENIX_ADMIN_SECRET: ${PHOENIX_ADMIN_SECRET:?run make up}    # the app's key for sending traces
+      # Phoenix reads these three from environment variables only, so they also show in
+      # `docker inspect rental-agent-phoenix` on this Mac. They come from the env file.
+      PHOENIX_SECRET: ${PHOENIX_SECRET:?run make init-env}             # signs login sessions
+      PHOENIX_ADMIN_SECRET: ${PHOENIX_API_KEY:?run make init-env}      # the app's key for sending traces
       # Phoenix's built-in account, admin@localhost, can't be removed or renamed. It gets a
       # random password that you never need; your own account is the one you sign in with.
-      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:?run make up}
+      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:?run make init-env}
       PHOENIX_TELEMETRY_ENABLED: "false"   # no usage statistics sent to Arize
     volumes:
       - ./traces:/traces
@@ -70,8 +70,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  # Optional access from your own devices through Tailscale. `make up` starts this only when
-  # a Tailscale auth key is in Keychain (`make init-tailscale`). It joins your tailnet as the
+  # Optional access from your own devices through Tailscale. It starts only when the env
+  # file has TAILSCALE_AUTHKEY and COMPOSE_PROFILES='tailscale' (see the file's top). It joins your tailnet as the
   # machine "rental-agent" and serves the app at https://rental-agent.<tailnet>.ts.net with a
   # real certificate. Only devices signed in to your tailnet can open it; nothing is public
   # (Funnel is off in config/tailscale/serve.json) and no port is published.
@@ -102,18 +102,12 @@ services:
 secrets:
   tailscale_authkey:
     environment: TAILSCALE_AUTHKEY
-  phoenix_api_key:
-    environment: PHOENIX_ADMIN_SECRET
-  rental_secret_key:
-    environment: RENTAL_SECRET_KEY
-  rental_ui_password:
-    environment: RENTAL_UI_PASSWORD
-  # The self-signed HTTPS certificate and its private key. `make up` creates them once, in a
-  # folder outside this repo, and passes the folder here.
+  # The self-signed HTTPS certificate and its private key. `make up` creates them once, in
+  # the tls/ folder next to the env file.
   rental_tls_cert:
-    file: ${RENTAL_TLS_DIR:?run make up}/cert.pem
+    file: ${RENTAL_CONFIG_DIR:?run make up}/tls/cert.pem
   rental_tls_key:
-    file: ${RENTAL_TLS_DIR:?run make up}/key.pem
+    file: ${RENTAL_CONFIG_DIR:?run make up}/tls/key.pem
 
 volumes:
   rental-data:
