@@ -8,6 +8,9 @@ reference/*
 !reference/.gitkeep
 artifacts/*
 !artifacts/.gitkeep
+# Phoenix traces: full prompts, replies and tool results
+traces/*
+!traces/.gitkeep
 
 # Python
 .venv/

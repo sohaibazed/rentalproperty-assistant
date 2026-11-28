@@ -26,6 +26,7 @@ from rental_agent import (
     property_facts,
     runner,
     statement_import,
+    tracing,
 )
 from rental_agent.config import artifacts_dir, load_default_models, load_settings
 from rental_agent.web.jobs import JobManager
@@ -68,11 +69,15 @@ class ChatManager:
         settings = load_settings(self.store.load())
         try:
             # Own thread + loop, like jobs: tool calls do blocking database work.
-            result = await asyncio.to_thread(asyncio.run, self.turn_fn(
-                settings, model=model, text=text, files=files, session_id=session_id,
-                history=history,
-                on_text=lambda t: setattr(live, "text", t),
-                on_status=lambda s: setattr(live, "status", s)))
+            # to_thread copies this context, so the turn's Claude calls land under this span,
+            # and every turn of one chat is grouped as one session in Phoenix.
+            with tracing.span("chat turn", input=text, session=f"chat-{chat_id}") as current:
+                result = await asyncio.to_thread(asyncio.run, self.turn_fn(
+                    settings, model=model, text=text, files=files, session_id=session_id,
+                    history=history,
+                    on_text=lambda t: setattr(live, "text", t),
+                    on_status=lambda s: setattr(live, "status", s)))
+                tracing.set_output(current, result.error or result.text, ok=not result.error)
         except Exception as exc:  # noqa: BLE001 — shown in the chat instead of a server error
             result = chat.TurnResult("", [], None, error=f"{type(exc).__name__}: {exc}")
         content = result.text

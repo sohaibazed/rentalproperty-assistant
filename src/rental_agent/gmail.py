@@ -18,6 +18,7 @@ from google_auth_oauthlib.flow import Flow, InstalledAppFlow
 from googleapiclient.discovery import build
 from pypdf import PdfReader
 
+from rental_agent import tracing
 from rental_agent.config import EmailSources
 
 log = logging.getLogger(__name__)
@@ -103,35 +104,48 @@ def build_query(sources: EmailSources, since: date) -> str:
 
 
 def search_message_ids(service: Any, query: str) -> list[str]:
-    ids: list[str] = []
-    page_token = None
-    while True:
-        resp = (
-            service.users()
-            .messages()
-            .list(userId="me", q=query, pageToken=page_token, maxResults=500)
-            .execute()
-        )
-        ids += [m["id"] for m in resp.get("messages", [])]
-        page_token = resp.get("nextPageToken")
-        if not page_token:
-            return ids
+    with tracing.span("gmail search", kind=tracing.TOOL, input=query) as current:
+        ids: list[str] = []
+        page_token = None
+        while True:
+            resp = (
+                service.users()
+                .messages()
+                .list(userId="me", q=query, pageToken=page_token, maxResults=500)
+                .execute()
+            )
+            ids += [m["id"] for m in resp.get("messages", [])]
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                tracing.set_output(current, {"found": len(ids), "message_ids": ids})
+                return ids
 
 
 def get_message(service: Any, message_id: str) -> EmailMessage:
-    raw = service.users().messages().get(userId="me", id=message_id, format="full").execute()
-    return parse_message(raw)
+    with tracing.span("gmail get message", kind=tracing.TOOL, input=message_id) as current:
+        raw = service.users().messages().get(userId="me", id=message_id, format="full").execute()
+        msg = parse_message(raw)
+        # The body is not repeated here: it is in the Claude call that reads this email.
+        tracing.set_output(current, {
+            "from": msg.sender, "subject": msg.subject, "sent_at": msg.sent_at,
+            "body_chars": len(msg.body),
+            "attachments": [f"{a.filename} ({a.mime_type})" for a in msg.attachments]})
+        return msg
 
 
 def get_attachment_bytes(service: Any, message_id: str, attachment_id: str) -> bytes:
-    resp = (
-        service.users()
-        .messages()
-        .attachments()
-        .get(userId="me", messageId=message_id, id=attachment_id)
-        .execute()
-    )
-    return base64.urlsafe_b64decode(resp["data"])
+    with tracing.span("gmail get attachment", kind=tracing.TOOL,
+                      input={"message_id": message_id, "attachment_id": attachment_id}) as current:
+        resp = (
+            service.users()
+            .messages()
+            .attachments()
+            .get(userId="me", messageId=message_id, id=attachment_id)
+            .execute()
+        )
+        data = base64.urlsafe_b64decode(resp["data"])
+        tracing.set_output(current, {"bytes": len(data)})
+        return data
 
 
 def read_pdfs(service: Any, msg: EmailMessage) -> None:

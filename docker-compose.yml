@@ -12,7 +12,12 @@ services:
       RENTAL_UI_USERNAME: ${RENTAL_UI_USERNAME:?run make up}   # login email, from Keychain
       RENTAL_PUBLIC_URL: https://localhost:8080
       TZ: America/Chicago              # Plano, TX: the scheduler's "today"
+      # Every Claude call, tool call and job run is sent to the phoenix service below.
+      # Remove this line to turn tracing off.
+      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+      PHOENIX_API_KEY_FILE: /run/secrets/phoenix_api_key   # lets the app send traces
     secrets:
+      - phoenix_api_key
       - rental_secret_key
       - rental_ui_password
       - rental_tls_cert
@@ -24,12 +29,43 @@ services:
       - ./config:/app/config:ro        # email_sources.toml, models.toml
       - ./memory:/app/memory           # memory.md: your standing rules (editable on the Memory page)
       - ./prompts:/app/prompts         # agent-prompts.md (editable on the Prompts page)
+      - ./traces:/app/traces:ro        # Phoenix's trace store; read only, for the daily backup
     # Not read_only: Compose can only create secrets from environment variables when the
     # container filesystem is writable. The app runs as a non-root user that can't modify
     # its own code (root-owned) and only writes to /data, artifacts/, memory/ and prompts/.
     tmpfs:
       - /tmp
       - /home/agent
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # Arize Phoenix: stores and shows a trace of every Claude call (prompt, reply, each tool
+  # call with its input and output, tokens, cost) and every job run. Open http://localhost:6006
+  # and sign in with your web UI email and password.
+  # The traces hold the same private data as artifacts/ (lease text, tenant names, emails).
+  # They stay in ./traces on this Mac; nothing is sent anywhere else.
+  phoenix:
+    image: arizephoenix/phoenix:version-22.1.0
+    container_name: rental-agent-phoenix
+    ports:
+      - "127.0.0.1:6006:6006"          # this Mac only; not reachable from your network or Tailscale
+    environment:
+      PHOENIX_WORKING_DIR: /traces     # the SQLite trace store (phoenix.db)
+      # Login required, for the page and for sending traces. Sign in with your web UI email
+      # and password: `make up` copies them into a Phoenix account after each start.
+      PHOENIX_ENABLE_AUTH: "true"
+      # Phoenix reads these three from environment variables only, not from secret files,
+      # so they show in `docker inspect rental-agent-phoenix` on this Mac. `make up` takes
+      # them from Keychain; they are never written to a file in this repo.
+      PHOENIX_SECRET: ${PHOENIX_SECRET:?run make up}                # signs login sessions
+      PHOENIX_ADMIN_SECRET: ${PHOENIX_ADMIN_SECRET:?run make up}    # the app's key for sending traces
+      # Phoenix's built-in account, admin@localhost, can't be removed or renamed. It gets a
+      # random password that you never need; your own account is the one you sign in with.
+      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:?run make up}
+      PHOENIX_TELEMETRY_ENABLED: "false"   # no usage statistics sent to Arize
+    volumes:
+      - ./traces:/traces
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -66,6 +102,8 @@ services:
 secrets:
   tailscale_authkey:
     environment: TAILSCALE_AUTHKEY
+  phoenix_api_key:
+    environment: PHOENIX_ADMIN_SECRET
   rental_secret_key:
     environment: RENTAL_SECRET_KEY
   rental_ui_password:

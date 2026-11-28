@@ -13,7 +13,17 @@ from pathlib import Path
 
 import psycopg
 
-from rental_agent import backup, categories, db, doc_import, gmail, memory, runner
+from rental_agent import (
+    backup,
+    categories,
+    db,
+    doc_import,
+    gmail,
+    memory,
+    phoenix_login,
+    runner,
+    tracing,
+)
 from rental_agent.config import (
     artifacts_dir,
     env_or_file,
@@ -61,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     res.add_argument("--overwrite", action="store_true",
                      help="replace files on disk that differ from the backup")
 
+    sub.add_parser("phoenix-login",
+                   help="give Phoenix (the trace viewer) the web UI's email and password")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -71,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "restore-backup":
         return _restore_backup(args.file, args.overwrite)
+
+    if args.command == "phoenix-login":
+        return _phoenix_login()
 
     # Inside the container, the database URL and keys live in the web app's encrypted store.
     secrets = None
@@ -119,6 +135,25 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
+def _phoenix_login() -> int:
+    values = {
+        "PHOENIX_COLLECTOR_ENDPOINT": os.environ.get(tracing.ENDPOINT_VAR),
+        "PHOENIX_API_KEY": env_or_file(tracing.API_KEY_VAR),
+        "RENTAL_UI_USERNAME": (env_or_file("RENTAL_UI_USERNAME") or "").strip().lower(),
+        "RENTAL_UI_PASSWORD": env_or_file("RENTAL_UI_PASSWORD"),
+    }
+    if missing := [name for name, value in values.items() if not value]:
+        print(f"Not set: {', '.join(missing)}.", file=sys.stderr)
+        return 1
+    try:
+        done = phoenix_login.ensure(*values.values())
+    except phoenix_login.PhoenixError as exc:
+        print(f"Phoenix login not set: {exc}", file=sys.stderr)
+        return 1
+    print(f"Phoenix login for {values['RENTAL_UI_USERNAME']}: {done}.")
+    return 0
+
+
 def _restore_backup(file: Path, overwrite: bool) -> int:
     # The owner's login, given for this one run and never stored: the app's own role can't
     # reset ID counters, and a restore may be the first thing done on a new database.
@@ -136,6 +171,9 @@ def _restore_backup(file: Path, overwrite: bool) -> int:
         return 1
     print(f"Restored {r.tables} tables ({r.rows:,} rows).")
     print(f"Files: {r.written} written, {r.unchanged} already there.")
+    if r.traces_skipped:
+        print("Traces were not restored. To put them back, stop Phoenix and copy "
+              "traces/phoenix.db out of the zip; see SETUP.md.")
     if r.different:
         print(f"{len(r.different)} file(s) on disk differ from the backup and were kept "
               "(run again with --overwrite to replace them):")

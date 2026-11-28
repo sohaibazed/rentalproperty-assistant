@@ -47,6 +47,11 @@ def reference_dir() -> Path:
     return _path("RENTAL_REFERENCE_DIR", "./reference")
 
 
+def traces_dir() -> Path:
+    """Phoenix's trace store (phoenix.db). The app only reads it, for the backup."""
+    return _path("RENTAL_TRACES_DIR", "./traces")
+
+
 def gmail_client_secrets_path() -> Path:
     return _path("GMAIL_CLIENT_SECRETS", "~/.config/rental-agent/gmail_client.json")
 

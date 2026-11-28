@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from rental_agent import categories, db, gmail
+from rental_agent import categories, db, gmail, tracing
 from rental_agent.config import Settings, load_email_sources
 from rental_agent.extract import extract
 from rental_agent.validate import Candidate, validate
@@ -73,23 +73,28 @@ async def run(settings: Settings, *, since: date | None, dry_run: bool) -> SyncR
 
         for message_id in todo:
             try:
-                msg = gmail.get_message(service, message_id)
-                gmail.read_pdfs(service, msg)
-                raw = await extract(msg, properties, expense_categories, settings.model,
-                                    settings.claude_env, settings.db_url)
-                cand = validate(
-                    raw,
-                    email_date=msg.sent_at.date(),
-                    known_property_ids=property_ids,
-                    categories=expense_categories,
-                    today=today,
-                )
-                if dry_run:
-                    _print_candidate(message_id, cand)
-                else:
-                    _store(conn, service, settings, msg, cand)
-                    conn.commit()
-                _count(report, message_id, cand)
+                # One span per email: its Gmail fetch and Claude extraction show together.
+                with tracing.span(f"email {message_id}", input=message_id) as current:
+                    msg = gmail.get_message(service, message_id)
+                    gmail.read_pdfs(service, msg)
+                    raw = await extract(msg, properties, expense_categories, settings.model,
+                                        settings.claude_env, settings.db_url)
+                    cand = validate(
+                        raw,
+                        email_date=msg.sent_at.date(),
+                        known_property_ids=property_ids,
+                        categories=expense_categories,
+                        today=today,
+                    )
+                    if dry_run:
+                        _print_candidate(message_id, cand)
+                    else:
+                        _store(conn, service, settings, msg, cand)
+                        conn.commit()
+                    _count(report, message_id, cand)
+                    tracing.set_output(current, {"outcome": cand.kind,
+                                                 "needs_review": cand.needs_review,
+                                                 "review_reasons": cand.review_reasons})
                 log.info("message=%s outcome=%s review=%s", message_id, cand.kind, cand.needs_review)
             except Exception as exc:  # noqa: BLE001 — one bad email must not stop the run
                 conn.rollback()

@@ -11,8 +11,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from rental_agent import backup, memory
-from rental_agent.config import Settings
+from rental_agent import backup, db, memory, tracing
+from rental_agent.config import Settings, traces_dir
 from rental_agent.jobs import email_sync, lease, rent_research, tax_protest, tax_report
 
 
@@ -95,6 +95,16 @@ def parse_params(job: str, raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def run_job(job: str, params: Mapping[str, Any], settings: Settings) -> Outcome:
+    """Run one job inside a trace span; its Claude and Gmail calls show under that span."""
+    with tracing.span(f"job {job}", input=dict(params)) as current:
+        if (run_id := db.current_job_run.get()) is not None:
+            current.set_attribute("metadata", f'{{"job_run_id": {run_id}}}')   # the Jobs page's run
+        outcome = await _run_job(job, params, settings)
+        tracing.set_output(current, "\n".join(outcome.summary), ok=outcome.ok)
+        return outcome
+
+
+async def _run_job(job: str, params: Mapping[str, Any], settings: Settings) -> Outcome:
     if job == "sync-email":
         r = await email_sync.run(settings, since=params.get("since"), dry_run=params["dry_run"])
         summary = [(f"Searched since {r.since}: {r.found} messages, {r.already_processed} already "
@@ -153,7 +163,7 @@ async def run_job(job: str, params: Mapping[str, Any], settings: Settings) -> Ou
 
     if job == "backup":
         b = backup.create(settings.db_url, settings.artifacts_dir, memory.path().parent,
-                          date.today())
+                          date.today(), traces_dir())
         summary = [(f"Saved {b.tables} tables ({b.rows:,} rows) and {b.files} files, "
                     f"{b.path.stat().st_size / 1_000_000:.1f} MB.")]
         if b.removed:
