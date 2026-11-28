@@ -1,7 +1,7 @@
 """Runtime configuration.
 
-Values come from environment variables, overridden by the web app's encrypted secrets store
-when one is passed in. The CLI uses environment variables and files only.
+Secrets and logins come from environment variables, or else from the env file on the Mac
+(`~/.config/rental-agent/rental.env`; see rental_agent/envfile.py).
 """
 
 import os
@@ -9,6 +9,8 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from rental_agent import envfile
 
 # Secret names shared by the environment and the web app's secrets store.
 CLAUDE_SECRET_NAMES = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
@@ -21,13 +23,13 @@ MODELS = {
 }
 
 
-def env_or_file(name: str) -> str | None:
-    """Read NAME from the environment, or from the file named by NAME_FILE (Docker secrets)."""
-    if value := os.environ.get(name):
-        return value
-    if path := os.environ.get(f"{name}_FILE"):
-        return Path(path).read_text().strip() or None
-    return None
+def env_file_path() -> Path:
+    return _path("RENTAL_ENV_FILE", "~/.config/rental-agent/rental.env")
+
+
+def setting(name: str) -> str | None:
+    """Read NAME from the environment, or else from the env file."""
+    return os.environ.get(name) or envfile.read(env_file_path()).get(name) or None
 
 
 def _path(name: str, default: str) -> Path:
@@ -35,7 +37,7 @@ def _path(name: str, default: str) -> Path:
 
 
 def data_dir() -> Path:
-    """Local app state: encrypted secrets, the chat's SDK session files."""
+    """Local app state: the chat's SDK session files. Safe to lose."""
     return _path("RENTAL_DATA_DIR", "./data")
 
 
@@ -95,7 +97,9 @@ def load_settings(secrets: Mapping[str, str] | None = None) -> Settings:
     secrets = secrets or {}
 
     def value(name: str) -> str | None:
-        return secrets.get(name) or os.environ.get(name) or None
+        # The environment wins, so a command run with its own RENTAL_DB_URL (a test
+        # database, say) never reaches the database named in the env file.
+        return os.environ.get(name) or secrets.get(name) or None
 
     db_url = value("RENTAL_DB_URL")
     if not db_url:

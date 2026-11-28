@@ -8,7 +8,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import chat, db, statement_import
@@ -69,7 +68,7 @@ def test_tool_marks_existing_then_card_saves_ticked_rows(seeded, tmp_path, monke
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
     with psycopg.connect(DB) as conn:
         chat_id = db.create_chat(conn, "stmt", "claude-sonnet-5-5")

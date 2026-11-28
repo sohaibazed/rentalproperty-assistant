@@ -8,7 +8,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import renewal
@@ -93,7 +92,7 @@ def store(tmp_path, monkeypatch):
         monkeypatch.setenv(name, value)
     for name in ("RENTAL_SECRET_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
     return store
 

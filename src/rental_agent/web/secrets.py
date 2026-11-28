@@ -1,17 +1,17 @@
-"""Encrypted store for the secrets you enter on the Settings page.
+"""The secrets you enter on the Settings page, kept in the env file.
 
-Secrets are encrypted with Fernet (AES-128-CBC + HMAC) using RENTAL_SECRET_KEY, which comes
-from your macOS Keychain when the container starts (see `make up`). The encrypted file lives
-on the data volume; the key never does. Saved values are never sent back to the browser.
+They are saved, in plain text, in `~/.config/rental-agent/rental.env` on your Mac (see
+rental_agent/envfile.py), next to the logins `make init-env` puts there. The file is not in
+a Docker volume, so removing volumes or starting from another folder never loses them.
+Saved values are never sent back to the browser.
 """
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
-
-from rental_agent.config import data_dir, env_or_file
+from rental_agent import envfile
+from rental_agent.config import env_file_path
 
 
 @dataclass(frozen=True)
@@ -37,56 +37,34 @@ SECRETS: list[SecretSpec] = [
 ]
 # Written by the "Connect Gmail" flow, not typed in.
 GMAIL_TOKEN = "GMAIL_TOKEN"
+JSON_SECRETS = ("GMAIL_CLIENT_CONFIG", GMAIL_TOKEN)
 ALLOWED = {s.name for s in SECRETS} | {GMAIL_TOKEN}
 
 
 class SecretStore:
-    def __init__(self, path: Path, key: str):
+    def __init__(self, path: Path):
         self.path = path
-        try:
-            self._fernet = Fernet(key.encode())
-        except (ValueError, TypeError):
-            raise RuntimeError("RENTAL_SECRET_KEY is not a valid Fernet key; "
-                               "run `make init-keys`") from None
 
     @classmethod
     def from_env(cls) -> "SecretStore":
-        key = env_or_file("RENTAL_SECRET_KEY")
-        if not key:
-            raise RuntimeError("RENTAL_SECRET_KEY is not set; run `make init-keys`, then `make up`")
-        return cls(data_dir() / "secrets.enc", key)
+        return cls(env_file_path())
 
     def load(self) -> dict[str, str]:
-        if not self.path.exists():
-            return {}
-        try:
-            return json.loads(self._fernet.decrypt(self.path.read_bytes()))
-        except InvalidToken:
-            raise RuntimeError("Can't decrypt the secrets file: RENTAL_SECRET_KEY changed. "
-                               "Restore the old key or delete data/secrets.enc and re-enter.") \
-                from None
-
-    def _save(self, values: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_bytes(self._fernet.encrypt(json.dumps(values).encode()))
-        tmp.chmod(0o600)
-        tmp.replace(self.path)
+        """The Settings-page secrets only; the file's logins are not handed to jobs."""
+        return {n: v for n, v in envfile.read(self.path).items() if n in ALLOWED and v}
 
     def set(self, name: str, value: str) -> None:
         if name not in ALLOWED:
             raise ValueError(f"Unknown secret: {name}")
         value = value.strip()
-        if name in ("GMAIL_CLIENT_CONFIG", GMAIL_TOKEN):
-            json.loads(value)  # reject pasted text that isn't JSON
-        values = self.load()
-        values[name] = value
-        self._save(values)
+        if name in JSON_SECRETS:
+            # Rejects pasted text that isn't JSON, and puts it on one line for the env file.
+            value = json.dumps(json.loads(value), separators=(",", ":"))
+        envfile.update(self.path, {name: value})
 
     def delete(self, name: str) -> None:
-        values = self.load()
-        if values.pop(name, None) is not None:
-            self._save(values)
+        if name in ALLOWED:
+            envfile.update(self.path, {name: None})
 
     def status(self) -> dict[str, str]:
         """What the UI may show: never the value, only whether it's set (and a short hint)."""
@@ -96,7 +74,7 @@ class SecretStore:
             v = values.get(name)
             if not v:
                 out[name] = ""
-            elif name in ("GMAIL_CLIENT_CONFIG", GMAIL_TOKEN):
+            elif name in JSON_SECRETS:
                 out[name] = "set"
             else:
                 out[name] = f"set (ends …{v[-4:]})" if len(v) > 12 else "set"

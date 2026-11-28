@@ -1,7 +1,6 @@
 from datetime import date
 
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent.web.app import create_app
@@ -14,8 +13,7 @@ SECRET = "sk-ant-super-secret-value-1234"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    key = Fernet.generate_key().decode()
-    monkeypatch.setenv("RENTAL_SECRET_KEY", key)
+    monkeypatch.setenv("RENTAL_ENV_FILE", str(tmp_path / "rental.env"))
     monkeypatch.setenv("RENTAL_UI_PASSWORD", "pw")
     monkeypatch.setenv("RENTAL_UI_USERNAME", "owner@example.com")
     monkeypatch.setenv("RENTAL_SCHEDULER", "off")
@@ -25,7 +23,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("RENTAL_DB_URL", raising=False)
     (tmp_path / "artifacts").mkdir()
     (tmp_path / "reference").mkdir()
-    return tmp_path, key
+    return tmp_path
 
 
 @pytest.fixture
@@ -79,36 +77,35 @@ def test_cross_site_posts_are_blocked(client):
     assert r.status_code == 403
 
 
-def test_secret_saved_encrypted_and_never_shown(client, env):
-    tmp_path, key = env
+def test_secret_saved_in_the_env_file_and_never_shown(client, env):
     client.post("/settings/secret", data={"name": "ANTHROPIC_API_KEY", "value": SECRET}, headers=ORIGIN)
     page = client.get("/settings").text
     assert SECRET not in page and "ends …1234" in page
-    raw = (tmp_path / "data" / "secrets.enc").read_bytes()
-    assert SECRET.encode() not in raw
-    assert oct((tmp_path / "data" / "secrets.enc").stat().st_mode)[-3:] == "600"
-    assert SecretStore(tmp_path / "data" / "secrets.enc", key).load()["ANTHROPIC_API_KEY"] == SECRET
+    assert f"ANTHROPIC_API_KEY='{SECRET}'" in (env / "rental.env").read_text()
+    assert oct((env / "rental.env").stat().st_mode)[-3:] == "600"      # owner only
+    assert SecretStore(env / "rental.env").load()["ANTHROPIC_API_KEY"] == SECRET
 
 
 def test_bad_gmail_json_rejected(client, env):
-    tmp_path, key = env
     r = client.post("/settings/secret", data={"name": "GMAIL_CLIENT_CONFIG", "value": "not json"},
                     headers=ORIGIN)
     assert "Not saved" in r.text
-    assert "GMAIL_CLIENT_CONFIG" not in SecretStore(tmp_path / "data" / "secrets.enc", key).load()
+    assert "GMAIL_CLIENT_CONFIG" not in SecretStore(env / "rental.env").load()
 
 
 def test_unknown_secret_name_rejected(env):
-    tmp_path, key = env
     with pytest.raises(ValueError):
-        SecretStore(tmp_path / "s.enc", key).set("PATH", "/evil")
+        SecretStore(env / "rental.env").set("PATH", "/evil")
 
 
-def test_wrong_key_cannot_read_secrets(env):
-    tmp_path, key = env
-    SecretStore(tmp_path / "s.enc", key).set("ANTHROPIC_API_KEY", SECRET)
-    with pytest.raises(RuntimeError, match="changed"):
-        SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode()).load()
+def test_store_gives_jobs_the_settings_secrets_but_not_the_logins(env):
+    (env / "rental.env").write_text("RENTAL_UI_PASSWORD='pw'\nPHOENIX_API_KEY='k'\n")
+    store = SecretStore(env / "rental.env")
+    store.set("GMAIL_TOKEN", '{\n  "refresh_token": "r"\n}')          # pasted on several lines
+    assert store.load() == {"GMAIL_TOKEN": '{"refresh_token":"r"}'}
+    store.delete("GMAIL_TOKEN")
+    assert store.load() == {}
+    assert "RENTAL_UI_PASSWORD='pw'" in (env / "rental.env").read_text()   # logins untouched
 
 
 def test_pages_explain_missing_database(client):
@@ -135,7 +132,7 @@ def test_bad_job_input_rejected(client):
 
 
 def test_downloads_stay_inside_artifacts(client, env):
-    tmp_path, _ = env
+    tmp_path = env
     (tmp_path / "secret.txt").write_text("nope")
     (tmp_path / "artifacts" / "ok.txt").write_text("fine")
     assert client.get("/files/ok.txt").text == "fine"
@@ -144,7 +141,7 @@ def test_downloads_stay_inside_artifacts(client, env):
 
 
 def test_downloads_fall_back_to_reference(client, env):
-    tmp_path, _ = env
+    tmp_path = env
     (tmp_path / "reference" / "leases").mkdir()
     (tmp_path / "reference" / "leases" / "orig.pdf").write_text("original")
     (tmp_path / "artifacts" / "same.txt").write_text("artifact")
@@ -154,7 +151,7 @@ def test_downloads_fall_back_to_reference(client, env):
 
 
 def test_pdfs_open_in_the_browser_other_files_download(client, env):
-    tmp_path, _ = env
+    tmp_path = env
     (tmp_path / "artifacts" / "lease.pdf").write_bytes(b"%PDF-1.4")
     (tmp_path / "artifacts" / "report.xlsx").write_bytes(b"x")
     pdf = client.get("/files/lease.pdf").headers
@@ -165,7 +162,7 @@ def test_pdfs_open_in_the_browser_other_files_download(client, env):
 
 
 def test_report_html_is_escaped(client, env):
-    tmp_path, _ = env
+    tmp_path = env
     (tmp_path / "artifacts" / "r.md").write_text("# Report\n\n| a |\n|---|\n| <script>alert(1)</script> |\n")
     page = client.get("/report/r.md").text
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page

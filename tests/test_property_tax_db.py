@@ -6,7 +6,6 @@ from datetime import date
 
 import psycopg
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from rental_agent import attention, property_tax
@@ -129,7 +128,7 @@ def client(collin_property, tmp_path, monkeypatch):
         monkeypatch.setenv(name, value)
     for name in ("RENTAL_SECRET_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    store = SecretStore(tmp_path / "s.enc", Fernet.generate_key().decode())
+    store = SecretStore(tmp_path / "rental.env")
     store.set("RENTAL_DB_URL", DB)
     app = create_app(store=store, manager=JobManager(store), chats=ChatManager(store))
     with TestClient(app) as client:

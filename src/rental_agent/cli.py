@@ -2,9 +2,11 @@
 
 import argparse
 import asyncio
+import getpass
 import json
 import logging
 import os
+import secrets
 import sys
 import zipfile
 from datetime import date
@@ -18,6 +20,7 @@ from rental_agent import (
     categories,
     db,
     doc_import,
+    envfile,
     gmail,
     memory,
     phoenix_login,
@@ -26,11 +29,31 @@ from rental_agent import (
 )
 from rental_agent.config import (
     artifacts_dir,
-    env_or_file,
+    env_file_path,
     gmail_client_secrets_path,
     gmail_token_path,
     load_settings,
+    setting,
 )
+from rental_agent.web.secrets import SecretStore
+
+# Random values `init-env` creates; nobody types them.
+GENERATED = {
+    "RENTAL_SECRET_KEY": "signs the web UI's login sessions",
+    "PHOENIX_SECRET": "signs Phoenix's login sessions",
+    "PHOENIX_API_KEY": "the key the app sends its traces to Phoenix with",
+    "PHOENIX_ADMIN_PASSWORD": "password of Phoenix's built-in admin@localhost account",
+}
+ENV_FILE_HEADER = """\
+# Rental Agent: every secret and login, in plain text. Keep this file private.
+# Format: NAME='value' in single quotes. A value can't hold a single quote.
+# After editing by hand, run `make up` again.
+#
+# Phone access through Tailscale (optional): put your auth key in the first line below and
+# remove the "# " from both lines.
+# TAILSCALE_AUTHKEY='tskey-auth-...'
+# COMPOSE_PROFILES='tailscale'
+"""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
     res.add_argument("--overwrite", action="store_true",
                      help="replace files on disk that differ from the backup")
 
+    sub.add_parser("init-env",
+                   help="create the env file: asks for a login, generates the other secrets")
     sub.add_parser("phoenix-login",
                    help="give Phoenix (the trace viewer) the web UI's email and password")
 
@@ -85,15 +110,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "restore-backup":
         return _restore_backup(args.file, args.overwrite)
 
+    if args.command == "init-env":
+        return _init_env()
+
     if args.command == "phoenix-login":
         return _phoenix_login()
 
-    # Inside the container, the database URL and keys live in the web app's encrypted store.
-    secrets = None
-    if env_or_file("RENTAL_SECRET_KEY"):
-        from rental_agent.web.secrets import SecretStore
-        secrets = SecretStore.from_env().load()
-    settings = load_settings(secrets)
+    # The database URL and keys saved on the Settings page are in the env file.
+    settings = load_settings(SecretStore.from_env().load())
 
     if args.command == "import-document":
         return _import_document(settings.db_url, args.file, args.data, args.apply)
@@ -135,12 +159,44 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
+def _init_env() -> int:
+    """Create the env file, or add what is missing. Values already in it are never changed."""
+    path = env_file_path()
+    have = envfile.read(path)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(mode=0o600)
+        path.write_text(ENV_FILE_HEADER)
+    changes: dict[str, str | None] = {}
+    if not have.get("RENTAL_UI_USERNAME"):
+        changes["RENTAL_UI_USERNAME"] = input("Login email for the web UI: ").strip().lower()
+    if not have.get("RENTAL_UI_PASSWORD"):
+        password = getpass.getpass("Choose a password for the web UI: ")
+        if password != getpass.getpass("Type it again: "):
+            print("The two passwords differ. Nothing was saved.", file=sys.stderr)
+            return 1
+        changes["RENTAL_UI_PASSWORD"] = password
+    for name in GENERATED:
+        if not have.get(name):
+            changes[name] = secrets.token_hex(32)
+    if not all(value for value in changes.values()):
+        print("The email and the password can't be empty. Nothing was saved.", file=sys.stderr)
+        return 1
+    try:
+        envfile.update(path, changes)
+    except ValueError as exc:
+        print(f"Nothing was saved: {exc}.", file=sys.stderr)
+        return 1
+    print(f"{path}: added {', '.join(changes)}." if changes else f"{path}: nothing was missing.")
+    return 0
+
+
 def _phoenix_login() -> int:
     values = {
         "PHOENIX_COLLECTOR_ENDPOINT": os.environ.get(tracing.ENDPOINT_VAR),
-        "PHOENIX_API_KEY": env_or_file(tracing.API_KEY_VAR),
-        "RENTAL_UI_USERNAME": (env_or_file("RENTAL_UI_USERNAME") or "").strip().lower(),
-        "RENTAL_UI_PASSWORD": env_or_file("RENTAL_UI_PASSWORD"),
+        "PHOENIX_API_KEY": setting(tracing.API_KEY_VAR),
+        "RENTAL_UI_USERNAME": (setting("RENTAL_UI_USERNAME") or "").strip().lower(),
+        "RENTAL_UI_PASSWORD": setting("RENTAL_UI_PASSWORD"),
     }
     if missing := [name for name, value in values.items() if not value]:
         print(f"Not set: {', '.join(missing)}.", file=sys.stderr)

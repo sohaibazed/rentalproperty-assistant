@@ -22,18 +22,6 @@ def test_setup_does_nothing_without_an_endpoint(monkeypatch):
     assert tracing.setup() is False
 
 
-def test_api_key_comes_from_the_environment_or_a_secret_file(monkeypatch, tmp_path):
-    monkeypatch.delenv(tracing.API_KEY_VAR, raising=False)
-    monkeypatch.delenv(f"{tracing.API_KEY_VAR}_FILE", raising=False)
-    assert tracing._api_key() is None
-
-    secret = tmp_path / "phoenix_api_key"
-    secret.write_text("from-file\n")
-    monkeypatch.setenv(f"{tracing.API_KEY_VAR}_FILE", str(secret))
-    assert tracing._api_key() == "from-file"
-
-    monkeypatch.setenv(tracing.API_KEY_VAR, "from-env")
-    assert tracing._api_key() == "from-env"
 
 
 def test_span_records_input_output_session_and_parent(spans):
