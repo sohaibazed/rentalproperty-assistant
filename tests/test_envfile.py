@@ -67,7 +67,7 @@ def test_init_env_creates_the_file_once_and_never_changes_it(tmp_path, monkeypat
     assert first["RENTAL_UI_PASSWORD"] == "pass word $1"
     assert all(len(first[name]) == 64 for name in cli.GENERATED)
     assert oct(path.stat().st_mode)[-3:] == "600"
-    assert "TAILSCALE_AUTHKEY" not in first            # only as a commented-out example
+    assert "CLOUDFLARE_TUNNEL_TOKEN" not in first            # only as a commented-out example
 
     assert cli.main(["init-env"]) == 0                 # asks nothing, changes nothing
     assert envfile.read(path) == first
