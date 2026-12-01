@@ -49,10 +49,10 @@ ENV_FILE_HEADER = """\
 # Format: NAME='value' in single quotes. A value can't hold a single quote.
 # After editing by hand, run `make up` again.
 #
-# Phone access through Tailscale (optional): put your auth key in the first line below and
-# remove the "# " from both lines.
-# TAILSCALE_AUTHKEY='tskey-auth-...'
-# COMPOSE_PROFILES='tailscale'
+# Phone access through a Cloudflare Tunnel (optional): put the tunnel's token in the first
+# line below and remove the "# " from both lines.
+# CLOUDFLARE_TUNNEL_TOKEN='eyJ...'
+# COMPOSE_PROFILES='cloudflare'
 """
 
 

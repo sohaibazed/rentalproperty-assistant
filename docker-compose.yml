@@ -53,7 +53,7 @@ services:
     image: arizephoenix/phoenix:version-22.1.0
     container_name: rental-agent-phoenix
     ports:
-      - "127.0.0.1:6006:6006"          # this Mac only; not reachable from your network or Tailscale
+      - "127.0.0.1:6006:6006"          # this Mac only; not reachable from your network or the tunnel
     environment:
       PHOENIX_WORKING_DIR: /traces     # the SQLite trace store (phoenix.db)
       # Login required, for the page and for sending traces. Sign in with your web UI email
@@ -73,29 +73,22 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  # Optional access from your own devices through Tailscale. It starts only when the env
-  # file has TAILSCALE_AUTHKEY and COMPOSE_PROFILES='tailscale' (see the file's top). It joins your tailnet as the
-  # machine "rental-agent" and serves the app at https://rental-agent.<tailnet>.ts.net with a
-  # real certificate. Only devices signed in to your tailnet can open it; nothing is public
-  # (Funnel is off in config/tailscale/serve.json) and no port is published.
-  tailscale:
-    image: tailscale/tailscale:v1.104.7
-    container_name: rental-agent-tailscale
-    profiles: ["tailscale"]
-    # Shares the app's network, so the app is 127.0.0.1:8080 from here.
-    network_mode: service:rental-agent
+  # Optional access from your phone through a Cloudflare Tunnel. It starts only when the env
+  # file has CLOUDFLARE_TUNNEL_TOKEN and COMPOSE_PROFILES='cloudflare' (see the file's top).
+  # It makes outbound connections to Cloudflare only; no port is published and nothing on
+  # your router changes. Cloudflare serves the app at the hostname you gave the tunnel in the
+  # Cloudflare dashboard, with a real certificate.
+  # That hostname is on the public internet. Put a Cloudflare Access application in front of
+  # it (SETUP.md), so that only your email gets as far as the app's login page.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: rental-agent-cloudflared
+    profiles: ["cloudflare"]
+    command: tunnel --no-autoupdate run
     environment:
-      TS_AUTHKEY: file:/run/secrets/tailscale_authkey   # a file, not the key itself
-      TS_HOSTNAME: rental-agent
-      TS_STATE_DIR: /var/lib/tailscale                  # keeps the machine's identity across restarts
-      TS_SERVE_CONFIG: /config/serve.json
-      TS_USERSPACE: "true"                              # no kernel networking, so no extra privileges
+      TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token   # a file, not the token itself
     secrets:
-      - tailscale_authkey
-    volumes:
-      # The machine's registration with your tailnet, in a folder on your Mac.
-      - ${RENTAL_CONFIG_DIR:?run make up}/tailscale:/var/lib/tailscale
-      - ./config/tailscale:/config:ro
+      - cloudflare_tunnel_token
     depends_on:
       rental-agent:
         condition: service_healthy
@@ -104,8 +97,8 @@ services:
     restart: unless-stopped
 
 secrets:
-  tailscale_authkey:
-    environment: TAILSCALE_AUTHKEY
+  cloudflare_tunnel_token:
+    environment: CLOUDFLARE_TUNNEL_TOKEN
   # The self-signed HTTPS certificate and its private key. `make up` creates them once, in
   # the tls/ folder next to the env file.
   rental_tls_cert:

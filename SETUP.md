@@ -116,40 +116,53 @@ visit this website** in Safari. The browser asks again from time to time. The ol
 The certificate is valid for 825 days. To make a new one, delete the two files in that folder
 and run `make up`.
 
-### Phone access with Tailscale (optional)
+### Phone access with a Cloudflare Tunnel (optional)
 
-[Tailscale](https://tailscale.com) is a private network between your own devices. With it,
-your phone can open the app at `https://rental-agent.<your-tailnet>.ts.net`, with a real
-certificate and no browser warning. Only devices signed in to your Tailscale account can
-reach that address; nothing is on the public internet. `make up` starts a `tailscale`
-container next to the app, which joins your network as the machine `rental-agent`. You don't
-need Tailscale installed on the Mac itself.
+A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+lets your phone open the app at a name on your own domain, for example
+`https://rental.example.com`, with a real certificate and no browser warning. `make up`
+starts a `cloudflared` container next to the app. It only makes outbound connections to
+Cloudflare: no port is opened on your Mac or your router.
 
-1. Create a free Tailscale account. In the admin console, on the **DNS** page, turn on
-   **MagicDNS** and **HTTPS Certificates**.
-2. On the **Keys** page (under Settings), generate an **auth key**. Leave **Reusable** and
-   **Ephemeral** off. The key is used once, to register the container; the registration is
-   then kept in `~/.config/rental-agent/tailscale/` on your Mac.
-3. Open the env file. Its top has two lines for Tailscale: put your key in the first and
-   remove the `# ` from both, so they read:
+Unlike `https://localhost:8080`, that name is on the public internet. Steps 2 and 3 put
+**Cloudflare Access** in front of it: Cloudflare asks for a one-time code sent to your email
+before anyone reaches the app's own login page. Do them before step 4, so the app is never
+open without it.
+
+You need a domain on your Cloudflare account. Everything below is in the Cloudflare
+dashboard under **Zero Trust** (the free plan is enough).
+
+1. **Create the tunnel.** Under **Networks > Tunnels**, create a tunnel of type
+   **Cloudflared** and name it `rental-agent`. The next page shows an install command that
+   ends in a long token starting with `eyJ`. Copy only the token. It lets anyone run your
+   tunnel, so treat it like a password.
+2. **Add the hostname.** On the tunnel's **Public Hostname** tab, add a hostname:
+   - **Subdomain** and **Domain**: the name you want, for example `rental` on `example.com`.
+   - **Service**: type `HTTPS`, URL `rental-agent:8080`.
+   - Under **Additional application settings > TLS**, turn on **No TLS Verify**. The app's
+     certificate is self-signed; this hop stays inside Docker on your Mac.
+3. **Restrict it to you.** Under **Access > Applications**, add a **Self-hosted**
+   application for the same hostname. Give it one policy with action **Allow** and the rule
+   **Include > Emails >** your email address. Leave everything else off; with no other
+   policy, everyone else is refused.
+4. **Start it.** Open the env file. Its top has two lines for the tunnel: put the token in
+   the first and remove the `# ` from both, so they read:
 
    ```
-   TAILSCALE_AUTHKEY='tskey-auth-...'
-   COMPOSE_PROFILES='tailscale'
+   CLOUDFLARE_TUNNEL_TOKEN='eyJ...'
+   COMPOSE_PROFILES='cloudflare'
    ```
 
    Then run `make up`. It starts the container only when both lines are there. Check it with
-   `docker logs rental-agent-tailscale`. The machine `rental-agent` appears on the
-   **Machines** page; its full name there is the address to open. In its menu, choose
-   **Disable key expiry**, or it signs out after 180 days.
-4. Install Tailscale on your phone, sign in with the same account, and open
-   `https://rental-agent.<your-tailnet>.ts.net`. The first visit can take up to a minute
-   while the certificate is issued. Sign in to the app as usual.
+   `docker logs rental-agent-cloudflared`; the tunnel shows as **Healthy** in the dashboard.
+5. **Open it.** On your phone, open the hostname. Cloudflare asks for your email and sends a
+   code; after that, sign in to the app as usual. From a browser that is not signed in to
+   Access, check that you get Cloudflare's page and not the app's login page.
 
 **Connect Gmail** in Settings only works from `https://localhost:8080`, because Google sends
 the browser back to that address. To turn phone access off, put `# ` back in front of the
-two lines in the env file, run `make up` and `docker rm -f rental-agent-tailscale`, and
-remove the machine in the admin console.
+two lines in the env file, run `make up` and `docker rm -f rental-agent-cloudflared`, and
+delete the tunnel in the dashboard.
 
 The rest of the setup happens on the **Settings** page.
 
@@ -385,9 +398,8 @@ Restart with `make up` after changing code, templates or prompts.
 | `traces/` (a trace of every Claude call; see [Traces](#traces)) | Folder on your Mac |
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
-| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Phoenix's secrets, Tailscale auth key (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
+| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Phoenix's secrets, Cloudflare Tunnel token (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
 | Chat session files (safe to lose) | `~/.config/rental-agent/data/` on your Mac |
-| Tailscale machine registration (optional) | `~/.config/rental-agent/tailscale/` on your Mac |
 | Docker volumes | None. Removing the containers or Docker's volumes loses nothing. |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
@@ -415,7 +427,7 @@ Phoenix account after each start.
   anywhere else, and Phoenix's own usage statistics are turned off.
 - **Private data:** the traces hold full prompts and replies: lease text, tenant names, email
   bodies. They are not encrypted, like `artifacts/`.
-- **Login:** the Phoenix page is open to this Mac only (not your network, not Tailscale) and
+- **Login:** the Phoenix page is open to this Mac only (not your network, not the Cloudflare Tunnel) and
   asks for the login above. The app sends its traces with a key of its own, `PHOENIX_API_KEY`
   in the env file; `make init-env` generated it and Phoenix's two other secrets.
 - **Changing the password or email:** change it in the env file and run `make up`; Phoenix
@@ -450,7 +462,7 @@ Jobs page. Each zip is a full copy and restores by itself:
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
 - **Alerts:** the Dashboard shows a failed backup, or no backup for more than 3 days.
 - **Not in the zip:** `reference/` and `config/` (your own files) and `~/.config/rental-agent/` (the
-  env file, the chat's session files, the Tailscale registration). Keep that folder in your
+  env file, the chat's session files). Keep that folder in your
   Mac's own backup.
 - **Not encrypted:** the zip holds tenant, LLC and lease details in plain text, like the rest
   of `artifacts/`. The backups sit on the same disk as the app, so keep that folder in your
