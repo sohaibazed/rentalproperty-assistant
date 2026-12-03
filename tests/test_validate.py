@@ -74,3 +74,10 @@ def test_rent_without_property_needs_review_and_drops_category():
     c = _v(_raw(kind="rent", property_id=None, category="repairs"))
     assert c.needs_review
     assert c.category is None
+
+
+def test_mortgage_payment_is_stored_and_flagged_without_a_property():
+    c = _v(_raw(kind="mortgage", counterparty="Citizens", category=None))
+    assert (c.kind, c.category, c.needs_review) == ("mortgage", None, False)
+    unmatched = _v(_raw(kind="mortgage", property_id=None))
+    assert unmatched.review_reasons == ("mortgage not matched to a property",)

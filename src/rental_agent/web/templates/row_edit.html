@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% set name = "Rent payment" if kind == "rent" else "Expense" %}
+{% set name = {"rent": "Rent payment", "mortgage": "Mortgage payment"}.get(kind, "Expense") %}
 {% block title %}{{ name }} · Rental Agent{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 <section class="card edit">
   {% if row.removed_at %}
     <p>Removed on {{ row.removed_at.strftime("%B %-d, %Y") }}. It is left out of totals and reports.</p>
-    <p class="small muted">{{ v.date }} · {{ row.amount | money }} · {{ (v.payer if kind == "rent" else v.vendor) or "-" }}</p>
+    <p class="small muted">{{ v.date }} · {{ row.amount | money }} · {{ (v.payer or v.lender or v.vendor) or "-" }}</p>
     <form method="post" class="row">
       <input type="hidden" name="back" value="{{ back }}">
       <button name="action" value="restore">Restore</button>
@@ -27,6 +27,15 @@
           </select>
         </label>
         <p class="wide small muted">Rent is matched to the lease that covers its date. Unmatched rent stays on the review list.</p>
+      {% elif kind == "mortgage" %}
+        <label>Lender <input name="lender" value="{{ v.lender or '' }}"></label>
+        <label>Property
+          <select name="property_id">
+            <option value="" {% if v.property_id is none %}selected{% endif %}>Unmatched</option>
+            {% for pr in properties %}<option value="{{ pr.id }}" {% if pr.id == v.property_id %}selected{% endif %}>{{ pr.address }}</option>{% endfor %}
+          </select>
+        </label>
+        <p class="wide small muted">An unmatched mortgage payment stays on the review list.</p>
       {% else %}
         <label>Vendor <input name="vendor" value="{{ v.vendor or '' }}"></label>
         <label>Category

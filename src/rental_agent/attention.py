@@ -2,6 +2,7 @@
 
 Each check compares what is recorded with today's date:
 - rent that is missing or short in a recent month;
+- a mortgage payment that is missing in a recent month;
 - a lease whose yearly extension is due, overdue, or that has run out;
 - a property-tax protest to file, from the district's notice to the filing deadline;
 - a security deposit to refund or account for after a move-out;
@@ -21,11 +22,13 @@ from rental_agent import db, move_out, property_tax, renewal
 from rental_agent.jobs import tax_report
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date, money
 
-# Rent is due on the 1st and reaches the database with the email sync on the 11th
-# (web/jobs.py SYNC_DAYS). From the 12th, a month with no rent recorded is really missing.
+# Rent is due on the 1st. From the 12th, a month with no rent recorded is treated as missing.
 RENT_CHECK_DAY = 12
+# The mortgage is drafted on the 1st, or the next business day. The lender's email comes the
+# day after and the daily sync imports it the day after that: by the 6th at the latest.
+MORTGAGE_CHECK_DAY = 6
 # An alert is about recent months. Older gaps stay in the tax report, not on the Dashboard.
-RENT_MONTHS = 3
+RECENT_MONTHS = 3
 # The renewal reminder ends with the step to do next (renewal.Renewal.step).
 # The scheduler backs up daily (web/jobs.py). Older than this, something has stopped.
 BACKUP_MAX_AGE_DAYS = 3
@@ -55,7 +58,7 @@ def rent_items(conn: psycopg.Connection, today: date) -> list[Item]:
     # on, this month is judged too, so give it the 1st of next month.
     judged_before = _month_start(today, -1) if today.day >= RENT_CHECK_DAY else today
     latest = _month_start(judged_before, 1)
-    earliest = _month_start(latest, RENT_MONTHS - 1)
+    earliest = _month_start(latest, RECENT_MONTHS - 1)
     labels = {p.id: p.label for p in db.load_properties(conn)}
     items = []
     for year in range(earliest.year, latest.year + 1):
@@ -71,6 +74,33 @@ def rent_items(conn: psycopg.Connection, today: date) -> list[Item]:
                 text = (f"{where}: {money(gap.paid)} of {money(gap.due)} recorded for "
                         f"{gap.month:%B %Y}.")
             items.append(Item("now", text, f"/rent?year={gap.month.year}", "Open Rent"))
+    return items
+
+
+def mortgage_items(conn: psycopg.Connection, today: date) -> list[Item]:
+    """One item per recent month with no mortgage payment, for each property that has had
+    one recorded. Tracking starts with a property's first recorded payment."""
+    latest = _month_start(today, 0 if today.day >= MORTGAGE_CHECK_DAY else 1)
+    paid_on: dict[int | None, set[date]] = {}
+    for property_id, on in db.mortgage_payment_dates(conn):
+        paid_on.setdefault(property_id, set()).add(on)     # the same email forwarded twice
+    labels = {p.id: p.label for p in db.load_properties(conn)}
+    items = []
+    for property_id, days in paid_on.items():
+        # A payment covers the month it was made in. A second one in the same month is next
+        # month's, drafted early because the 1st fell on a weekend or holiday.
+        covered: set[date] = set()
+        for on in sorted(days):
+            month = _month_start(on)
+            covered.add(_month_start(on, -1) if month in covered else month)
+        month = max(min(covered), _month_start(latest, RECENT_MONTHS - 1))
+        while month <= latest:
+            if month not in covered:
+                where = labels.get(property_id, "Unmatched mortgage")
+                items.append(Item("now", f"{where}: no mortgage payment recorded for "
+                                  f"{month:%B %Y}.", f"/mortgage?year={month.year}",
+                                  "Open Mortgage"))
+            month = _month_start(month, -1)
     return items
 
 
@@ -171,6 +201,6 @@ def backup_items(conn: psycopg.Connection, today: date) -> list[Item]:
 def items(conn: psycopg.Connection, today: date) -> list[Item]:
     """Everything that needs attention, most urgent first."""
     found = (sync_items(conn) + backup_items(conn, today) + rent_items(conn, today)
-             + move_out_items(conn, today) + renewal_items(conn, today) + tax_items(conn, today)
+             + mortgage_items(conn, today) + move_out_items(conn, today) + renewal_items(conn, today) + tax_items(conn, today)
              + review_items(conn))
     return sorted(found, key=lambda item: item.level != "now")

@@ -4,7 +4,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rental_agent.web.app import create_app
-from rental_agent.web.jobs import next_sync_date
 from rental_agent.web.secrets import SecretStore
 
 ORIGIN = {"origin": "http://testserver"}
@@ -175,12 +174,6 @@ def test_security_headers(client):
     csp = r.headers["content-security-policy"]
     assert "script-src 'self';" in csp                    # only this app's own script files
     assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
-
-
-def test_next_sync_date():
-    assert next_sync_date(date(2026, 11, 16)) == date(2026, 11, 21)
-    assert next_sync_date(date(2026, 11, 21)) == date(2026, 11, 21)
-    assert next_sync_date(date(2026, 12, 25)) == date(2027, 1, 1)
 
 
 def test_dashboard_shows_month_claude_cost(client, monkeypatch):

@@ -1,4 +1,4 @@
-"""Turn one email into a structured rent/expense candidate using the Claude Agent SDK.
+"""Turn one email into a structured rent/expense/mortgage candidate using the Claude Agent SDK.
 
 The model gets no tools: it only reads the email and returns JSON matching extraction_schema().
 Everything it returns is checked again in validate.py before it reaches the database.
@@ -22,12 +22,12 @@ def extraction_schema(categories: list[str]) -> dict[str, Any]:
             "category", "property_id", "from_statement", "confidence", "reason",
         ],
         "properties": {
-            "kind": {"type": "string", "enum": ["rent", "expense", "ignore"]},
+            "kind": {"type": "string", "enum": ["rent", "expense", "mortgage", "ignore"]},
             "amount": {"type": ["number", "null"], "description": "USD, positive"},
             "date": {"type": ["string", "null"],
                      "description": "YYYY-MM-DD of payment/purchase"},
             "counterparty": {"type": ["string", "null"],
-                             "description": "payer (rent) or vendor"},
+                             "description": "payer (rent), lender (mortgage) or vendor"},
             "description": {"type": ["string", "null"]},
             "category": {"type": ["string", "null"], "enum": [*categories, None]},
             "property_id": {"type": ["integer", "null"]},

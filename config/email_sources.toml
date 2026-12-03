@@ -20,3 +20,9 @@ subject_keywords = ["receipt", "invoice", "property tax", "payment confirmation"
 # come from one of the senders AND have every phrase of subject_all in its subject.
 senders = ["sohaibazed@gmail.com","communications@cmamanagement.com"]
 subject_all = ["eStatement", "Willow Crest Homeowners Association"]
+
+[mortgage]
+# The lender's "We received your Citizens home loan payment." email, forwarded to this
+# mailbox. The Dashboard reminds you when a month has no such email.
+senders = ["sohaibazed@gmail.com", "mail@em.citizensbank.com"]
+subject_all = ["Citizens home loan payment"]
