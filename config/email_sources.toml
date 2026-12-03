@@ -3,7 +3,7 @@
 
 [rent]
 # Senders of rent-deposit notices (your bank, Zelle, Venmo, etc.)
-senders = ["alerts@yourbank.example"]
+senders = ["customerservice@ealerts.bankofamerica.com"]
 
 [expenses]
 # Known vendors that email receipts or invoices
