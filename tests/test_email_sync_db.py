@@ -7,6 +7,7 @@ and TEST_ADMIN_DATABASE_URL (to seed properties/leases, which the app never inse
 import asyncio
 import os
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -24,6 +25,9 @@ MESSAGES = {
                                 "Received $1800 from Jane for 12 Oak St"),
     "exp1": gmail.EmailMessage("exp1", "hd@y.com", "Receipt", datetime(2026, 11, 3, tzinfo=UTC),
                                "Total $54.20", [gmail.Attachment("a1", "receipt.pdf", "application/pdf")]),
+    "mort1": gmail.EmailMessage("mort1", "me@x.com", "Fwd: We received your Citizens home loan payment.",
+                                datetime(2026, 11, 2, tzinfo=UTC),
+                                "Property Address: 12 Oak St. Payment Date: November 1, 2026 Amount: $2,757.12"),
     "spam": gmail.EmailMessage("spam", "promo@z.com", "Sale", datetime(2026, 11, 4, tzinfo=UTC), "50% off"),
 }
 
@@ -34,6 +38,9 @@ EXTRACTIONS = {
     "exp1": {"kind": "expense", "amount": 54.2, "date": "2026-11-03", "counterparty": "Home Depot",
              "description": "parts", "category": "repairs", "property_id": None, "confidence": 0.9,
              "reason": "receipt"},
+    "mort1": {"kind": "mortgage", "amount": 2757.12, "date": "2026-11-01", "counterparty": "Citizens",
+              "description": None, "category": None, "property_id": None, "confidence": 0.95,
+              "reason": "payment received"},
     "spam": {"kind": "ignore", "amount": None, "date": None, "counterparty": None,
              "description": None, "category": None, "property_id": None, "confidence": 0.99,
              "reason": "marketing"},
@@ -51,7 +58,7 @@ def seeded():
                            "values (%s, '2026-01-01', '2026-12-31', 1800) returning id", (pid,)).fetchone()[0]
         conn.execute("insert into lease_tenants values (%s, %s)", (lid, tid))
     for kind in EXTRACTIONS.values():
-        if kind["kind"] == "rent":
+        if kind["kind"] in ("rent", "mortgage"):
             kind["property_id"] = pid
     return pid
 
@@ -76,18 +83,25 @@ def fakes(monkeypatch, tmp_path):
 
 def test_sync_inserts_then_dedupes(seeded, fakes):
     first = asyncio.run(email_sync.run(fakes, since=date(2026, 11, 1), dry_run=False))
-    assert (first.rent, first.expenses, first.ignored, first.errors) == (1, 1, 1, [])
+    assert (first.rent, first.expenses, first.mortgage, first.ignored, first.errors) \
+        == (1, 1, 1, 1, [])
 
     with psycopg.connect(ADMIN) as conn:
         lease_id, review = conn.execute("select lease_id, needs_review from rent_payments").fetchone()
         assert lease_id is not None and review is False
         receipt = conn.execute("select receipt_path from expenses").fetchone()[0]
         assert (fakes.artifacts_dir / receipt).read_bytes() == b"%PDF-fake"
-        assert conn.execute("select status from sync_runs").fetchone()[0] == "success"
+        assert conn.execute("select status, inserted from sync_runs").fetchone() == ("success", 3)
+        # The mortgage payment is its own row, not an expense.
+        assert conn.execute("select property_id, amount, paid_on, lender, needs_review "
+                            "from mortgage_payments").fetchone() \
+            == (seeded, Decimal("2757.12"), date(2026, 11, 1), "Citizens", False)
+        assert conn.execute("select outcome from email_ingest_log where message_id = 'mort1'") \
+            .fetchone()[0] == "mortgage"
 
     second = asyncio.run(email_sync.run(fakes, since=None, dry_run=False))
-    assert second.already_processed == 3
-    assert second.rent + second.expenses + second.ignored == 0
+    assert second.already_processed == 4
+    assert second.rent + second.expenses + second.mortgage + second.ignored == 0
     assert second.since == date.today() - timedelta(days=2)  # last success minus overlap
     assert (fakes.artifacts_dir / str(date.today().year)).glob("sync-*.md")
 

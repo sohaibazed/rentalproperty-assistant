@@ -1,5 +1,5 @@
-"""Review pages: the list of flagged rent payments and expenses, and the page that edits,
-confirms, removes or restores one row."""
+"""Review pages: the list of flagged rent payments, expenses and mortgage payments, and the
+page that edits, confirms, removes or restores one row."""
 
 from datetime import date
 
@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from rental_agent import categories, corrections, db
 
-SECTIONS = {"rent": "/rent", "expense": "/expenses"}
+SECTIONS = {"rent": "/rent", "expense": "/expenses", "mortgage": "/mortgage"}
 
 
 def register(app: FastAPI, *, page, flash, connect) -> None:
@@ -16,18 +16,20 @@ def register(app: FastAPI, *, page, flash, connect) -> None:
     @app.get("/review", response_class=HTMLResponse)
     async def review_page(request: Request):
         conn, db_error = connect()
-        rent, expenses = [], []
+        rent, expenses, mortgage = [], [], []
         if conn:
             with conn:
                 rent, expenses = db.rent_payments_to_review(conn), db.expenses_to_review(conn)
-        return page(request, "review.html", rent=rent, expenses=expenses, db_error=db_error)
+                mortgage = db.mortgage_payments_to_review(conn)
+        return page(request, "review.html", rent=rent, expenses=expenses, mortgage=mortgage,
+                    db_error=db_error)
 
     def row_routes(kind: str, base: str) -> None:
         def back_url(row: dict, back: str) -> str:
             """Where to go after the row page: the review list, or the row's year."""
             if back == "review":
                 return "/review"
-            on = row["paid_on"] if kind == "rent" else row["spent_on"]
+            on = row["spent_on"] if kind == "expense" else row["paid_on"]
             return f"{base}?year={on.year}"
 
         @app.get(base + "/{row_id}", response_class=HTMLResponse)

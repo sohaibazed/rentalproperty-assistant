@@ -18,7 +18,6 @@ from rental_agent.web.secrets import GMAIL_TOKEN, SecretStore
 
 log = logging.getLogger(__name__)
 
-SYNC_DAYS = (1, 11, 21)          # every ~10 days
 MAX_LOG_CHARS = 200_000
 
 RunFn = Callable[[str, dict[str, Any], Settings], Awaitable[runner.Outcome]]
@@ -98,9 +97,8 @@ def _relative(path: Path, base: Path) -> str:
 
 
 async def scheduler(manager: JobManager, interval_seconds: int = 3600) -> None:
-    """Hourly: ping the database and back up once a day; run sync-email on the 1st, 11th and
-    21st; start
-    rent research once when a lease renewal opens."""
+    """Hourly: ping the database, back up and run sync-email once a day; start rent research
+    once when a lease renewal opens."""
     if os.environ.get("RENTAL_SCHEDULER", "on") == "off":
         return
     pinged: date | None = None
@@ -126,15 +124,14 @@ async def _tick(manager: JobManager, pinged: date | None) -> None:
         last_backup = db.last_job_run(conn, "backup", "schedule")
 
     # Once a day, before the sync, so there is a copy from before new rows are written. It
-    # takes seconds; on a sync day the sync starts at the next tick.
+    # takes seconds; the sync starts at the next tick.
     backed_up = last_backup is not None \
         and last_backup["started_at"].astimezone().date() == today     # the database stores UTC
     if not backed_up and not manager.busy:
         await manager.start("backup", {}, trigger="schedule")
 
     already_today = last is not None and _as_date(last["started_at"]) == today
-    if today.day in SYNC_DAYS and not already_today and secrets.get(GMAIL_TOKEN) \
-            and not manager.busy:
+    if not already_today and secrets.get(GMAIL_TOKEN) and not manager.busy:
         await manager.start("sync-email", {"since": None, "dry_run": False}, trigger="schedule")
 
     # After the sync, so a problem here never holds the sync back. One job runs at a time:
@@ -148,11 +145,3 @@ async def _tick(manager: JobManager, pinged: date | None) -> None:
 
 def _as_date(value: datetime | date) -> date:
     return value.date() if isinstance(value, datetime) else value
-
-
-def next_sync_date(today: date) -> date:
-    for day in SYNC_DAYS:
-        if today.day <= day:
-            return today.replace(day=day)
-    month = today.month % 12 + 1
-    return date(today.year + (today.month == 12), month, SYNC_DAYS[0])

@@ -1,7 +1,8 @@
-"""Fix a recorded rent payment or expense: change its values, remove it, or put it back.
+"""Fix a recorded rent payment, expense or mortgage payment: change its values, remove it, or
+put it back.
 
-Used by the Review, Rent and Expenses pages and by the chat's correction card, so both check
-and save a change the same way.
+Used by the Review, Rent, Expenses and Mortgage pages and by the chat's correction card, so
+both check and save a change the same way.
 
 Rows are never deleted. A removed row is left out of totals and reports, but it keeps its
 source id, so the email sync and statement imports don't add it again, and it can be restored.
@@ -15,18 +16,22 @@ import psycopg
 
 from rental_agent import categories, db
 
-KINDS = ("rent", "expense")
+KINDS = ("rent", "expense")      # what the chat may correct; the pages also edit "mortgage"
 FIELDS = {
     "rent": ("date", "amount", "payer", "property_id"),
+    "mortgage": ("date", "amount", "lender", "property_id"),
     "expense": ("date", "amount", "vendor", "category", "property_id", "description"),
 }
-LABELS = {"date": "Date", "amount": "Amount", "payer": "Payer", "vendor": "Vendor",
+LABELS = {"date": "Date", "amount": "Amount", "payer": "Payer", "lender": "Lender",
+          "vendor": "Vendor",
           "category": "Category", "property_id": "Property", "description": "Note"}
 MAX_AMOUNT = Decimal(100000)
 EARLIEST = date(2000, 1, 1)
 
 
 def load(conn: psycopg.Connection, kind: str, row_id: int) -> dict | None:
+    if kind == "mortgage":
+        return db.mortgage_payment(conn, row_id)
     return db.rent_payment(conn, row_id) if kind == "rent" else db.expense(conn, row_id)
 
 
@@ -35,6 +40,9 @@ def values(kind: str, row: dict) -> dict[str, Any]:
     if kind == "rent":
         return {"date": row["paid_on"].isoformat(), "amount": str(row["amount"]),
                 "payer": row["payer"], "property_id": row["property_id"]}
+    if kind == "mortgage":
+        return {"date": row["paid_on"].isoformat(), "amount": str(row["amount"]),
+                "lender": row["lender"], "property_id": row["property_id"]}
     return {"date": row["spent_on"].isoformat(), "amount": str(row["amount"]),
             "vendor": row["vendor"], "category": row["category"],
             "property_id": row["property_id"], "description": row["description"]}
@@ -75,6 +83,9 @@ def validate(kind: str, raw: dict[str, Any], property_ids: set[int],
     if kind == "rent":
         out["payer"] = _text(raw.get("payer"), 200)
         return out
+    if kind == "mortgage":
+        out["lender"] = _text(raw.get("lender"), 200)
+        return out
     if raw.get("category") not in expense_categories:
         raise ValueError(f"category must be one of {', '.join(expense_categories)}")
     out["category"] = raw["category"]
@@ -96,8 +107,9 @@ def _lease_id(conn: psycopg.Connection, property_id: int | None, on: date) -> in
 
 def save(conn: psycopg.Connection, kind: str, row_id: int, raw: dict[str, Any],
          today: date) -> str:
-    """Save values to a row and mark it checked. Rent with no property stays unmatched and
-    stays on the review list. Returns a one-line result. The caller commits."""
+    """Save values to a row and mark it checked. Rent or a mortgage payment with no property
+    stays unmatched and stays on the review list. Returns a one-line result. The caller
+    commits."""
     data = validate(kind, raw, {p["id"] for p in db.properties_list(conn)},
                     categories.load(conn), today)
     on, amount = date.fromisoformat(data["date"]), Decimal(data["amount"])
@@ -108,6 +120,13 @@ def save(conn: psycopg.Connection, kind: str, row_id: int, raw: dict[str, Any],
                                        paid_on=on, payer=data["payer"],
                                        needs_review=lease_id is None)
         if lease_id is None:
+            result += " Still unmatched: choose its property to clear the check."
+    elif kind == "mortgage":
+        unmatched = data["property_id"] is None
+        saved = db.update_mortgage_payment(conn, row_id, property_id=data["property_id"],
+                                           amount=amount, paid_on=on, lender=data["lender"],
+                                           needs_review=unmatched)
+        if unmatched:
             result += " Still unmatched: choose its property to clear the check."
     else:
         saved = db.update_expense(conn, row_id, property_id=data["property_id"], amount=amount,

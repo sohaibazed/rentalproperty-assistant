@@ -1,6 +1,6 @@
-"""sync-email: pull rent and expense emails from Gmail into Postgres.
+"""sync-email: pull rent, expense and mortgage-payment emails from Gmail into Postgres.
 
-Runs every 10 days. Each run searches from the last successful run's start minus an overlap,
+Runs daily. Each run searches from the last successful run's start minus an overlap,
 so a missed run never leaves a gap; message-id dedupe makes the overlap harmless.
 A run with any per-message error is marked 'failed', so the next run re-covers its window.
 """
@@ -36,6 +36,7 @@ class SyncReport:
     already_processed: int = 0
     rent: int = 0
     expenses: int = 0
+    mortgage: int = 0
     ignored: int = 0
     review: list[ReviewItem] = field(default_factory=list)
     errors: list[tuple[str, str]] = field(default_factory=list)  # (message_id, error)
@@ -102,7 +103,7 @@ async def run(settings: Settings, *, since: date | None, dry_run: bool) -> SyncR
                 log.warning("message=%s error=%s", message_id, type(exc).__name__)
 
         if run_id is not None:
-            inserted = report.rent + report.expenses
+            inserted = report.rent + report.expenses + report.mortgage
             status = "failed" if report.errors else "success"
             db.finish_sync_run(conn, run_id, status, inserted)
             report.summary_path = _write_summary(settings.artifacts_dir, today, report)
@@ -138,6 +139,17 @@ def _store(conn, service, settings: Settings, msg: gmail.EmailMessage, cand: Can
             needs_review=cand.needs_review,
         )
         db.log_ingested(conn, msg.message_id, "expense")
+    elif cand.kind == "mortgage":
+        db.insert_mortgage_payment(
+            conn,
+            property_id=cand.property_id,
+            amount=cand.amount,
+            paid_on=cand.on,
+            lender=cand.counterparty,
+            message_id=msg.message_id,
+            needs_review=cand.needs_review,
+        )
+        db.log_ingested(conn, msg.message_id, "mortgage")
     else:
         db.log_ingested(conn, msg.message_id, "ignored")
 
@@ -164,6 +176,8 @@ def _count(report: SyncReport, message_id: str, cand: Candidate) -> None:
         report.rent += 1
     elif cand.kind == "expense":
         report.expenses += 1
+    elif cand.kind == "mortgage":
+        report.mortgage += 1
     else:
         report.ignored += 1
     if cand.needs_review:
@@ -193,6 +207,7 @@ def _write_summary(artifacts_dir: Path, today: date, report: SyncReport) -> Path
         f"- Messages found: {report.found} ({report.already_processed} already processed)",
         f"- Rent payments: {report.rent}",
         f"- Expenses: {report.expenses}",
+        f"- Mortgage payments: {report.mortgage}",
         f"- Ignored: {report.ignored}",
         f"- Errors: {len(report.errors)}",
         "",

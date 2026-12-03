@@ -72,6 +72,35 @@ def test_rent_covers_the_last_three_months_and_this_month_from_the_12th(leased):
         "12 Oak St: no rent recorded for December 2026 ($2,500.00 due)."]
 
 
+def mortgage(today):
+    with psycopg.connect(DB) as conn:
+        return [item.text for item in attention.mortgage_items(conn, today)]
+
+
+def test_mortgage_reminder_starts_with_the_first_payment_and_counts_from_the_6th(empty_db):
+    assert mortgage(date(2026, 12, 20)) == []          # none recorded: no mortgage to track
+    admin("insert into mortgage_payments (property_id, amount, paid_on) values "
+          "(1, 2757.12, '2026-10-01'), (1, 2757.12, '2026-12-01'), (1, 2757.12, '2026-12-01')")
+    november = "12 Oak St: no mortgage payment recorded for November 2026."
+    january = "12 Oak St: no mortgage payment recorded for January 2027."
+    assert mortgage(date(2026, 12, 20)) == [november]  # the email forwarded twice is one payment
+    assert mortgage(date(2027, 1, 5)) == [november]    # January isn't judged before the 6th
+    assert mortgage(date(2027, 1, 6)) == [november, january]
+
+    # Drafted on December 31 because January 1 is a holiday: it is January's payment.
+    admin("insert into mortgage_payments (property_id, amount, paid_on) "
+          "values (1, 2757.12, '2026-12-31')")
+    assert mortgage(date(2027, 1, 6)) == [november]
+
+    # A payment the owner removed no longer counts, and old months age out.
+    admin("update mortgage_payments set removed_at = now() where paid_on = '2026-12-31'")
+    assert mortgage(date(2027, 2, 6)) == [january,
+                                          "12 Oak St: no mortgage payment recorded for February 2027."]
+    with psycopg.connect(DB) as conn:
+        item = attention.items(conn, date(2026, 12, 20))[0]
+    assert (item.level, item.link, item.link_text) == ("now", "/mortgage?year=2026", "Open Mortgage")
+
+
 def test_renewal_reminder_follows_the_notice_date(leased):
     assert renewal(date(2026, 10, 1)) == []            # 46 days before the notice date
     due_soon = ("12 Oak St: the lease ends on December 31, 2026. Get the extension signed by "

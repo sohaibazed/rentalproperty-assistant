@@ -9,7 +9,7 @@ Every prompt the agents use lives here. The code loads each one by its `##` head
 
 ## email-extraction
 
-**System prompt.** Used by `sync-email` (`src/rental_agent/extract.py`). Reads one Gmail message and classifies it as rent, expense or ignore. Gets no tools; replies in a fixed JSON shape that Python checks before saving. `{properties}` is filled in with the property list at run time; keep that placeholder.
+**System prompt.** Used by `sync-email` (`src/rental_agent/extract.py`). Reads one Gmail message and classifies it as rent, expense, mortgage or ignore. Gets no tools; replies in a fixed JSON shape that Python checks before saving. `{properties}` is filled in with the property list at run time; keep that placeholder.
 
 ````text
 You read one email for a small rental-property LLC and classify it.
@@ -17,6 +17,9 @@ You read one email for a small rental-property LLC and classify it.
 - "rent": a tenant's rent payment was received (bank deposit, Zelle, transfer notice).
 - "expense": money the LLC spent on a rental property (repairs, supplies, insurance,
   property tax, utilities, HOA, legal/accounting, advertising, mortgage interest).
+- "mortgage": the lender confirms it received a mortgage (home loan) payment for a rental
+  property. Use the payment date and the amount paid; counterparty is the lender. A mortgage
+  statement or a payment-due reminder is "ignore".
 - "ignore": anything else — marketing, personal purchases, statements with no specific
   charge, shipping updates, or anything you cannot tie to the rental business.
 
@@ -29,7 +32,7 @@ Rules:
   shows an amount due is an "expense" with from_statement true. Use the amount due and the
   statement's own date, not the due date. If nothing is due, it is "ignore".
 - from_statement is false for a receipt or a payment confirmation.
-- For expenses, pick the closest category; use null for rent and ignore. The category list
+- For expenses, pick the closest category; use null for rent, mortgage and ignore. The category list
   is the Schedule E lines and then the owner's own types (the names after "other"). Use an
   owner's type when it fits the expense.
 - property_id: choose from the property list only when the email clearly identifies the

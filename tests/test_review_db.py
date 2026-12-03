@@ -125,6 +125,30 @@ def test_remove_leaves_totals_and_reimports_then_restore(client):
     assert client.get("/expenses/99").status_code == 404
 
 
+def test_mortgage_payment_on_the_review_and_mortgage_pages(client):
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        conn.execute("insert into mortgage_payments (amount, paid_on, lender, source_message_id, "
+                     "needs_review) values (2757.12, '2026-06-01', 'Citizens', 'gmail-m1', true)")
+    assert '<a class="num" href="/review">4</a>' in client.get("/dashboard").text
+    assert "Not matched to a property" in client.get("/review").text
+    page = client.get("/mortgage/1?back=review").text
+    assert "<h1>Mortgage payment</h1>" in page and 'name="lender" value="Citizens"' in page
+
+    # Saved without a property it stays on the list; with one it is checked.
+    fields = {"date": "2026-06-01", "amount": "2757.12", "lender": "Citizens", "back": "review"}
+    assert "Still unmatched" in post(client, "/mortgage/1", action="save", property_id="", **fields)
+    page = post(client, "/mortgage/1", action="save", property_id="1", **fields)
+    assert "Saved: $2,757.12 on 2026-06-01." in page and "No mortgage payments to review." in page
+    assert one("select property_id, needs_review from mortgage_payments") == (1, False)
+
+    page = client.get("/mortgage?year=2026").text
+    assert "<strong>$2,757.12</strong> in 2026 from 1 payment(s)." in page and "12 Oak St" in page
+    page = post(client, "/mortgage/1", action="remove")
+    assert "Removed." in page and "<strong>$0.00</strong> in 2026 from 0 payment(s)." in page
+    assert "2026-06-01 · $2,757.12 · Citizens" in client.get("/mortgage/1").text
+    assert "Restored." in post(client, "/mortgage/1", action="restore")
+
+
 def test_chat_correction_card(client, tmp_path):
     settings = Settings("m", DB, tmp_path, tmp_path, tmp_path, "s")
     proposals = []

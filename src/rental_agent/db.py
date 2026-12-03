@@ -118,6 +118,27 @@ def insert_expense(
     return cur.rowcount == 1
 
 
+def insert_mortgage_payment(
+    conn: psycopg.Connection,
+    *,
+    property_id: int | None,
+    amount: Decimal,
+    paid_on: date,
+    lender: str | None,
+    message_id: str,
+    needs_review: bool,
+) -> bool:
+    """Returns False if this message was already recorded."""
+    cur = conn.execute(
+        """insert into mortgage_payments (property_id, amount, paid_on, lender,
+                                          source_message_id, needs_review)
+           values (%s, %s, %s, %s, %s, %s)
+           on conflict (source_message_id) do nothing""",
+        (property_id, amount, paid_on, lender, message_id, needs_review),
+    )
+    return cur.rowcount == 1
+
+
 def log_ingested(conn: psycopg.Connection, message_id: str, outcome: str) -> None:
     conn.execute(
         "insert into email_ingest_log (message_id, outcome) values (%s, %s) "
@@ -566,6 +587,9 @@ _EXPENSE_ROWS = """select e.id, e.spent_on, e.amount, e.schedule_e_category as c
                           e.vendor, e.description, e.receipt_path, e.needs_review, e.removed_at,
                           e.property_id, p.address
                    from expenses e left join properties p on p.id = e.property_id"""
+_MORTGAGE_ROWS = """select m.id, m.paid_on, m.amount, m.lender, m.needs_review, m.removed_at,
+                           m.property_id, p.address
+                    from mortgage_payments m left join properties p on p.id = m.property_id"""
 
 
 def rent_payments_for_year(conn: psycopg.Connection, year: int, *,
@@ -582,6 +606,19 @@ def expenses_list(conn: psycopg.Connection, year: int, *,
                                             order by e.spent_on desc""", (year, include_removed))
 
 
+def mortgage_payments_for_year(conn: psycopg.Connection, year: int, *,
+                               include_removed: bool = False) -> list[dict]:
+    return _dicts(conn, _MORTGAGE_ROWS + """ where extract(year from m.paid_on) = %s
+                                             and (%s or m.removed_at is null)
+                                             order by m.paid_on desc""", (year, include_removed))
+
+
+def mortgage_payment_dates(conn: psycopg.Connection) -> list[tuple[int | None, date]]:
+    """(property_id, paid_on) of every mortgage payment that counts, for the reminder."""
+    return conn.execute("select property_id, paid_on from mortgage_payments "
+                        "where removed_at is null order by paid_on").fetchall()
+
+
 def year_totals(conn: psycopg.Connection, year: int) -> dict:
     row = _dicts(conn, """select
         (select coalesce(sum(amount), 0) from rent_payments
@@ -589,20 +626,23 @@ def year_totals(conn: psycopg.Connection, year: int) -> dict:
         (select coalesce(sum(amount), 0) from expenses
          where extract(year from spent_on) = %s and removed_at is null) as expenses,
         (select count(*) from rent_payments where needs_review and removed_at is null) +
-        (select count(*) from expenses where needs_review and removed_at is null)
+        (select count(*) from expenses where needs_review and removed_at is null) +
+        (select count(*) from mortgage_payments where needs_review and removed_at is null)
           as needs_review""", (year, year))
     return row[0]
 
 
 # --- Review: fix, remove or restore one recorded row ----------------------------------------
 
-_TABLES = {"rent": "rent_payments", "expense": "expenses"}
+_TABLES = {"rent": "rent_payments", "expense": "expenses", "mortgage": "mortgage_payments"}
 
 
 def review_count(conn: psycopg.Connection) -> int:
     return conn.execute(
         """select (select count(*) from rent_payments where needs_review and removed_at is null)
-                + (select count(*) from expenses where needs_review and removed_at is null)"""
+                + (select count(*) from expenses where needs_review and removed_at is null)
+                + (select count(*) from mortgage_payments
+                   where needs_review and removed_at is null)"""
     ).fetchone()[0]
 
 
@@ -614,6 +654,16 @@ def rent_payments_to_review(conn: psycopg.Connection) -> list[dict]:
 def expenses_to_review(conn: psycopg.Connection) -> list[dict]:
     return _dicts(conn, _EXPENSE_ROWS + " where e.needs_review and e.removed_at is null "
                                         "order by e.spent_on")
+
+
+def mortgage_payments_to_review(conn: psycopg.Connection) -> list[dict]:
+    return _dicts(conn, _MORTGAGE_ROWS + " where m.needs_review and m.removed_at is null "
+                                         "order by m.paid_on")
+
+
+def mortgage_payment(conn: psycopg.Connection, row_id: int) -> dict | None:
+    rows = _dicts(conn, _MORTGAGE_ROWS + " where m.id = %s", (row_id,))
+    return rows[0] if rows else None
 
 
 def rent_payment(conn: psycopg.Connection, row_id: int) -> dict | None:
@@ -635,6 +685,18 @@ def update_rent_payment(conn: psycopg.Connection, row_id: int, *, lease_id: int 
                   needs_review = %s
            where id = %s and removed_at is null""",
         (lease_id, amount, paid_on, payer, needs_review, row_id))
+    return cur.rowcount == 1
+
+
+def update_mortgage_payment(conn: psycopg.Connection, row_id: int, *, property_id: int | None,
+                            amount: Decimal, paid_on: date, lender: str | None,
+                            needs_review: bool) -> bool:
+    """Returns False if the row doesn't exist or was removed."""
+    cur = conn.execute(
+        """update mortgage_payments set property_id = %s, amount = %s, paid_on = %s,
+                  lender = %s, needs_review = %s
+           where id = %s and removed_at is null""",
+        (property_id, amount, paid_on, lender, needs_review, row_id))
     return cur.rowcount == 1
 
 

@@ -44,7 +44,7 @@ from rental_agent.config import MODELS, artifacts_dir, reference_dir, setting
 from rental_agent.jobs import rent_research
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date
 from rental_agent.web import chat_views, move_out_views, review_views
-from rental_agent.web.jobs import JobManager, next_sync_date, scheduler
+from rental_agent.web.jobs import JobManager, scheduler
 from rental_agent.web.secrets import GMAIL_TOKEN, SECRETS, SecretStore
 
 HERE = Path(__file__).parent
@@ -207,9 +207,9 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
                 needs_attention = attention.items(conn, date.today())
         return page(request, "dashboard.html", checklist=checklist, db_error=db_error,
                     needs_attention=needs_attention, rent_check_day=attention.RENT_CHECK_DAY,
+                    mortgage_check_day=attention.MORTGAGE_CHECK_DAY,
                     totals=totals, runs=runs, year=year, claude_cost=claude_cost,
-                    claude_budget=_claude_budget(), today=date.today(),
-                    next_sync=next_sync_date(date.today()))
+                    claude_budget=_claude_budget(), today=date.today())
 
     # --- Jobs and runs --------------------------------------------------------------------------
 
@@ -311,6 +311,18 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         counted = [r["amount"] for r in rows if not r["removed_at"]]
         return page(request, "rent.html", rows=rows, total=sum(counted), count=len(counted),
                     year=year, db_error=db_error)
+
+    @app.get("/mortgage", response_class=HTMLResponse)
+    async def mortgage_page(request: Request, year: int | None = None):
+        year = year or date.today().year
+        conn, db_error = connect()
+        rows = []
+        if conn:
+            with conn:
+                rows = db.mortgage_payments_for_year(conn, year, include_removed=True)
+        counted = [r["amount"] for r in rows if not r["removed_at"]]
+        return page(request, "mortgage.html", rows=rows, total=sum(counted), count=len(counted),
+                    year=year, db_error=db_error, check_day=attention.MORTGAGE_CHECK_DAY)
 
     @app.get("/expenses", response_class=HTMLResponse)
     async def expenses_page(request: Request, year: int | None = None):

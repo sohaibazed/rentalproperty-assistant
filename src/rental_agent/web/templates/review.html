@@ -22,6 +22,22 @@
   </table>
 </section>
 <section class="card">
+  <h2>Mortgage payments</h2>
+  <table>
+    <thead><tr><th>Date</th><th class="r">Amount</th><th>Lender</th><th>Property</th><th>Why</th><th></th></tr></thead>
+    <tbody>{% for r in mortgage %}<tr>
+      <td>{{ r.paid_on }}</td><td class="r">{{ r.amount | money }}</td><td>{{ r.lender or "-" }}</td>
+      <td>{{ r.address or "unmatched" }}</td>
+      <td>{{ "Flagged by the email sync" if r.property_id else "Not matched to a property" }}</td>
+      <td><form method="post" action="/mortgage/{{ r.id }}" class="inline">
+        <input type="hidden" name="back" value="review">
+        <a href="/mortgage/{{ r.id }}?back=review">Edit</a>
+        {% if r.property_id %}<button name="action" value="checked" class="link">Looks right</button>{% endif %}
+      </form></td>
+    </tr>{% else %}<tr><td colspan="6" class="muted">No mortgage payments to review.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+<section class="card">
   <h2>Expenses</h2>
   <table>
     <thead><tr><th>Date</th><th class="r">Amount</th><th>Category</th><th>Vendor</th><th>Property</th><th>Receipt</th><th></th></tr></thead>

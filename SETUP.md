@@ -11,7 +11,10 @@ A private web app that helps run a small rental-property LLC:
   the last three months, the lease renewal deadline, a security deposit to return after a
   move-out, the property-tax protest deadline, rows waiting for review, and a failed email sync. The chat home page shows how many items there
   are.
-- **Review**: rent payments and expenses the email sync or a statement import wasn't sure
+- **Mortgage**: the lender's "payment received" emails, one row per payment. From the first
+  payment recorded, the Dashboard reminds you from the 6th when a month has none. Which email
+  counts is the `[mortgage]` section of `config/email_sources.toml`.
+- **Review**: rent payments, mortgage payments and expenses the email sync or a statement import wasn't sure
   about. Fix a row, confirm it, or remove it, here or by telling the chat what is wrong.
   Rent and Expenses have an **Edit** link on every row. A removed row is left out of totals
   and reports and can be restored; nothing is deleted.
@@ -32,8 +35,8 @@ A private web app that helps run a small rental-property LLC:
   day you filed and the hearing date there; the hearing date gives the exact day to upload
   your evidence. The Dashboard reminder runs from the district's notice (about April 15)
   until you record the filing or the deadline passes. The page files nothing.
-- **Jobs**: `sync-email` imports rent and expense emails from Gmail (automatically on the
-  1st, 11th and 21st), `research-rent` recommends next year's rent from comparable listings
+- **Jobs**: `sync-email` imports rent, expense and mortgage-payment emails from Gmail (automatically once a
+  day), `research-rent` recommends next year's rent from comparable listings
   (automatically when a renewal opens), `generate-lease` writes the yearly lease extension
   as one PDF (the filled-in extension form followed by the original lease), `tax-report`
   builds the year-end Schedule E summary (with a depreciation estimate on its Review sheet
@@ -273,7 +276,7 @@ or change mail.
    **test user**.
 
 **Publishing status matters.** While the app is in **Testing**, Google expires the Gmail
-sign-in after 7 days, so the automatic sync (every ~10 days) would stop. After it works once,
+sign-in after 7 days, so the automatic sync (daily) would stop. After it works once,
 go to **Audience** and click **Publish app**. You don't need Google's verification for your own
 account. When you sign in you'll see a "Google hasn't verified this app" screen; click
 **Advanced → Go to Rental Agent (unsafe)** to continue (it's your own app). If you'd rather

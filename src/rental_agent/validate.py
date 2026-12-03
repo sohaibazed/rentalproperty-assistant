@@ -16,7 +16,7 @@ class ValidationError(ValueError):
 
 @dataclass(frozen=True)
 class Candidate:
-    kind: str                 # "rent" | "expense" | "ignore"
+    kind: str                 # "rent" | "expense" | "mortgage" | "ignore"
     amount: Decimal | None
     on: date | None
     counterparty: str | None
@@ -33,7 +33,7 @@ def validate(
 ) -> Candidate:
     """Raise ValidationError for output that can't be stored; flag doubtful-but-storable items."""
     kind = raw.get("kind")
-    if kind not in ("rent", "expense", "ignore"):
+    if kind not in ("rent", "expense", "mortgage", "ignore"):
         raise ValidationError(f"unknown kind: {kind!r}")
     if kind == "ignore":
         return Candidate("ignore", None, None, None, None, None, None, False, ())
@@ -61,8 +61,8 @@ def validate(
     if property_id is not None and property_id not in known_property_ids:
         reasons.append(f"unknown property_id {property_id}")
         property_id = None
-    if kind == "rent" and property_id is None:
-        reasons.append("rent not matched to a property")
+    if kind in ("rent", "mortgage") and property_id is None:
+        reasons.append(f"{kind} not matched to a property")
 
     if raw.get("from_statement"):
         # A statement says what is due, not that it was paid; the tax report counts payments.
