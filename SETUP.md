@@ -9,8 +9,14 @@ A private web app that helps run a small rental-property LLC:
   you to click a confirm card.
 - **Dashboard**: a **Needs attention** list at the top: rent that is missing or short in
   the last three months, the lease renewal deadline, a security deposit to return after a
-  move-out, the property-tax protest deadline, rows waiting for review, and a failed email sync. The chat home page shows how many items there
-  are.
+  move-out, the property-tax protest deadline, a reminder that is coming due, rows waiting
+  for review, and a failed email sync. The chat home page shows how many items there are.
+- **Reminders**: bills and filings that come back on a date, such as the insurance renewal,
+  HOA dues, property tax and the LLC's Texas franchise filing. Give each one a due date, how
+  often it repeats (once, monthly, quarterly, twice a year, yearly) and its days of warning
+  (30 unless you change it). It joins Needs attention that many days ahead and stays until
+  you click **Done**, which moves it to its next date. You enter the dates; the page pays
+  and files nothing.
 - **Mortgage**: the lender's "payment received" emails, one row per payment. From the first
   payment recorded, the Dashboard reminds you from the 6th when a month has none. Which email
   counts is the `[mortgage]` section of `config/email_sources.toml`.

@@ -6,6 +6,7 @@ Each check compares what is recorded with today's date:
 - a lease whose yearly extension is due, overdue, or that has run out;
 - a property-tax protest to file, from the district's notice to the filing deadline;
 - a security deposit to refund or account for after a move-out;
+- a reminder from the Reminders page that is coming due or overdue;
 - rows waiting on the Review page;
 - an email sync that failed;
 - a backup that failed, or no backup for several days.
@@ -18,7 +19,7 @@ from datetime import date, timedelta
 
 import psycopg
 
-from rental_agent import db, move_out, property_tax, renewal
+from rental_agent import db, move_out, property_tax, reminders, renewal
 from rental_agent.jobs import tax_report
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date, money
 
@@ -166,6 +167,23 @@ def move_out_items(conn: psycopg.Connection, today: date) -> list[Item]:
     return items
 
 
+def reminder_items(conn: psycopg.Connection, today: date) -> list[Item]:
+    """One item per reminder from its lead time until the owner marks it done."""
+    items = []
+    for r in reminders.load(conn, today):
+        if r.state == "later":
+            continue
+        if r.state == "overdue":
+            level, text = "now", f"was due on {long_date(r.due_on)}."
+        else:
+            level = "soon"
+            text = (f"is due on {long_date(r.due_on)} "
+                    f"({property_tax.time_left(r.due_on, today)}).")
+        items.append(Item(level, f"{r.label}: {r.title} {text}", "/reminders",
+                          "Open Reminders"))
+    return items
+
+
 def review_items(conn: psycopg.Connection) -> list[Item]:
     count = db.review_count(conn)
     if not count:
@@ -201,6 +219,7 @@ def backup_items(conn: psycopg.Connection, today: date) -> list[Item]:
 def items(conn: psycopg.Connection, today: date) -> list[Item]:
     """Everything that needs attention, most urgent first."""
     found = (sync_items(conn) + backup_items(conn, today) + rent_items(conn, today)
-             + mortgage_items(conn, today) + move_out_items(conn, today) + renewal_items(conn, today) + tax_items(conn, today)
-             + review_items(conn))
+             + mortgage_items(conn, today) + move_out_items(conn, today)
+             + renewal_items(conn, today) + tax_items(conn, today)
+             + reminder_items(conn, today) + review_items(conn))
     return sorted(found, key=lambda item: item.level != "now")

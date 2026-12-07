@@ -18,7 +18,7 @@ TODAY = date(2026, 11, 18)
 TABLES = ("llcs, properties, tenants, leases, lease_tenants, rent_payments, expenses, "
           "rent_research, tax_protests, email_ingest_log, sync_runs, job_runs, claude_usage, "
           "chats, chat_messages, reference_documents, move_outs, deposit_deductions, "
-          "expense_categories, mortgage_payments")
+          "expense_categories, mortgage_payments, reminders")
 
 
 def admin(*statements):
@@ -65,7 +65,7 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
     made = backup.create(DB, artifacts, memory, TODAY)
     before = snapshot()
     assert made.path == artifacts / "backups/rental-backup-2026-11-18.zip"
-    assert (made.tables, made.files) == (20, 2)
+    assert (made.tables, made.files) == (21, 2)
     with zipfile.ZipFile(made.path) as zf:
         assert not [n for n in zf.namelist() if "backups/" in n]    # never backs up itself
 
@@ -74,7 +74,7 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
     result = backup.restore(made.path, ADMIN, new_artifacts, new_memory)
 
     assert snapshot() == before
-    assert (result.tables, result.written) == (20, 2)
+    assert (result.tables, result.written) == (21, 2)
     assert (new_artifacts / "2027/lease.pdf").read_bytes() == b"%PDF signed"
     assert (new_memory / "memory.md").read_text() == "- my rule\n"
     # ID counters continue after the restored rows, as the app's own role.

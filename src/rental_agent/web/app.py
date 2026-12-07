@@ -43,7 +43,7 @@ from rental_agent import (
 from rental_agent.config import MODELS, artifacts_dir, reference_dir, setting
 from rental_agent.jobs import rent_research
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date
-from rental_agent.web import chat_views, move_out_views, review_views
+from rental_agent.web import chat_views, move_out_views, reminder_views, review_views
 from rental_agent.web.jobs import JobManager, scheduler
 from rental_agent.web.secrets import GMAIL_TOKEN, SECRETS, SecretStore
 
@@ -185,6 +185,7 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
                         connect=connect, render_markdown=render_markdown)
     review_views.register(app, page=page, flash=flash, connect=connect)
     move_out_views.register(app, flash=flash, connect=connect)
+    reminder_views.register(app, page=page, flash=flash, connect=connect)
 
     # --- Dashboard ----------------------------------------------------------------------------
 

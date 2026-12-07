@@ -481,6 +481,49 @@ def record_tax_protest(conn: psycopg.Connection, property_id: int, year: int, *,
     )
 
 
+# --- Reminders ----------------------------------------------------------------------------
+
+
+def reminders_open(conn: psycopg.Connection) -> list[dict]:
+    """Every reminder that is not closed, the next one due first."""
+    return _dicts(conn, """select r.id, r.title, r.property_id, r.due_on, r.repeat_months,
+                                  r.lead_days, r.note, p.address, p.unit
+                           from reminders r left join properties p on p.id = r.property_id
+                           where r.closed_at is null order by r.due_on, r.id""")
+
+
+def insert_reminder(conn: psycopg.Connection, *, title: str, property_id: int | None,
+                    due_on: date, repeat_months: int | None, lead_days: int,
+                    note: str | None) -> None:
+    conn.execute(
+        """insert into reminders (title, property_id, due_on, repeat_months, lead_days, note)
+           values (%s, %s, %s, %s, %s, %s)""",
+        (title, property_id, due_on, repeat_months, lead_days, note))
+
+
+def update_reminder(conn: psycopg.Connection, reminder_id: int, *, title: str,
+                    property_id: int | None, due_on: date, repeat_months: int | None,
+                    lead_days: int, note: str | None) -> bool:
+    """Returns False if the reminder doesn't exist or is closed."""
+    cur = conn.execute(
+        """update reminders set title = %s, property_id = %s, due_on = %s, repeat_months = %s,
+                  lead_days = %s, note = %s
+           where id = %s and closed_at is null""",
+        (title, property_id, due_on, repeat_months, lead_days, note, reminder_id))
+    return cur.rowcount == 1
+
+
+def set_reminder_due(conn: psycopg.Connection, reminder_id: int, due_on: date) -> None:
+    conn.execute("update reminders set due_on = %s where id = %s and closed_at is null",
+                 (due_on, reminder_id))
+
+
+def close_reminder(conn: psycopg.Connection, reminder_id: int) -> None:
+    """A reminder that does not repeat is done, or the owner removed it. The row stays."""
+    conn.execute("update reminders set closed_at = now() where id = %s and closed_at is null",
+                 (reminder_id,))
+
+
 # --- Web app: job runs and read-only views ------------------------------------------------
 
 

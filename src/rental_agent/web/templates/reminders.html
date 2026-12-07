@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Reminders · Rental Agent{% endblock %}
+
+{# The add form and each reminder's edit form have the same fields. `r` is none for a new one. #}
+{% macro fields(r) %}
+  <label class="wide">What <input name="title" value="{{ r.title if r else '' }}" placeholder="Insurance renewal" required></label>
+  <label>For
+    <select name="property_id">
+      <option value="" {% if r and r.property_id is none %}selected{% endif %}>{{ llc_label }}</option>
+      {% for p in properties %}<option value="{{ p.id }}" {% if (r and r.property_id == p.id) or (not r and loop.first) %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Due on <input type="date" name="due_on" value="{{ r.due_on if r else '' }}" required></label>
+  <label>Repeats
+    <select name="repeat">{% for name in repeats %}<option {% if (r and r.repeat == name) or (not r and name == "yearly") %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  </label>
+  <label>Days of warning <input type="number" name="lead_days" min="0" max="365" value="{{ r.lead_days if r else default_lead_days }}" required></label>
+  <label class="wide">Note <input name="note" value="{{ (r.note or '') if r else '' }}" placeholder="Policy number, where to pay"></label>
+{% endmacro %}
+
+{% block content %}
+<h1>Reminders</h1>
+{% include "_db_error.html" %}
+<p class="muted">Bills and filings that come back on a date: the insurance renewal, HOA dues, property tax, the LLC's
+  Texas franchise filing. A reminder joins the Dashboard's Needs attention list its days of warning before the due date
+  and stays until you mark it done. This page pays and files nothing, and the dates are the ones you enter.</p>
+
+<section class="card">
+  <table>
+    <thead><tr><th>What</th><th>For</th><th>Due on</th><th>Repeats</th><th></th><th></th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td>{{ r.title }}{% if r.note %}<br><span class="small muted">{{ r.note }}</span>{% endif %}</td>
+      <td>{{ r.label }}</td>
+      <td>{{ r.due_on | long_date }}</td>
+      <td>{{ r.repeat }}</td>
+      <td>{% if r.state == "overdue" %}<span class="pill failed">overdue</span>
+          {% elif r.state == "due" %}<span class="pill running">{{ "today" if r.days_left == 0 else "%d day%s left" | format(r.days_left, "" if r.days_left == 1 else "s") }}</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/reminders/{{ r.id }}/done" class="inline"><button class="secondary">Done</button></form>
+        <details>
+          <summary>Change</summary>
+          <form method="post" action="/reminders/{{ r.id }}" class="grid-form">
+            {{ fields(r) }}
+            <button class="secondary">Save</button>
+          </form>
+          <form method="post" action="/reminders/{{ r.id }}/remove" class="inline">
+            <button class="secondary">Remove this reminder</button>
+          </form>
+        </details>
+      </td>
+    </tr>{% else %}<tr><td colspan="6" class="muted">No reminders yet. Add the insurance renewal, the HOA dues, the
+      property tax due date and the Texas franchise filing below.</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="muted small">Done moves a repeating reminder to its next date, counted from the due date. A reminder that
+    does not repeat is closed.</p>
+</section>
+
+<section class="card">
+  <h2>Add a reminder</h2>
+  <form method="post" action="/reminders" class="grid-form">
+    {{ fields(none) }}
+    <button>Add</button>
+  </form>
+</section>
+{% endblock %}

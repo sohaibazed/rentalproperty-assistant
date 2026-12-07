@@ -14,10 +14,7 @@ When a feature ships, delete its entry.
    unit cannot be marked as an improvement that is depreciated over years. Add a table of
    improvements (date, cost, description) and a section in the tax report, so the CPA has the
    basis additions and the records exist when the property is sold.
-4. **Recurring bill and policy reminders.** Insurance renewal, HOA dues, property tax instalments
-   and the LLC's yearly Texas franchise filing have dates; only the tax protest is tracked. Add a
-   list of dated obligations that feeds Needs attention.
-5. **Mileage log.** Trips to the property are deductible only with a log of date, miles and
+4. **Mileage log.** Trips to the property are deductible only with a log of date, miles and
    purpose. Add a chat card to record a trip and a mileage line (Auto and travel) in the tax
    report. The IRS rate changes each year, so it must be a setting per tax year.
 ## Offered, not decided
