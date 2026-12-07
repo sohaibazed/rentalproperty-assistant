@@ -43,7 +43,7 @@ MAX_CHARS = 20_000                 # per input or output written by span(); long
 CHAIN = "CHAIN"                    # a step of our own code that groups other spans
 TOOL = "TOOL"                      # a call to an outside service, such as Gmail
 
-_tracer = trace.get_tracer("rental_agent")   # does nothing until setup() installs a provider
+_tracer = trace.get_tracer("rental_agent")   # does nothing until setup() replaces it
 
 
 def setup() -> bool:
@@ -79,7 +79,11 @@ def setup() -> bool:
     provider = TracerProvider(resource=Resource.create({"service.name": SERVICE}))
     # Sent in batches in the background; a slow Langfuse never slows a job.
     provider.add_span_processor(BatchSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
+    # The provider is not installed as OpenTelemetry's global one. Libraries that trace by
+    # themselves through the global provider (FastAPI: every page request and health check;
+    # the MCP client) would send their spans too and bury the agent's traces.
+    global _tracer
+    _tracer = provider.get_tracer("rental_agent")
     ClaudeAgentSDKInstrumentor().instrument(tracer_provider=provider)
     return True
 
