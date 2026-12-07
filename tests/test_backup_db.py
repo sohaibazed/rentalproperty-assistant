@@ -1,8 +1,9 @@
 """Backup and restore round trip against Postgres: the backup is read as the rental_agent
 role, the restore is loaded as the admin (needs supabase/schema.sql applied)."""
 
+import hashlib
+import json
 import os
-import sqlite3
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 
@@ -85,19 +86,16 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
                             ).fetchone()[0] == 3
 
 
-def test_traces_go_into_the_backup_and_restore_leaves_them_in_the_zip(seeded, tmp_path):
+def test_restore_leaves_the_traces_of_an_older_backup_in_the_zip(seeded, tmp_path):
     artifacts, memory = seeded
-    traces = tmp_path / "traces"
-    traces.mkdir()
-    store = sqlite3.connect(traces / "phoenix.db")
-    store.execute("create table spans (name text)")
-    store.commit()
-    store.close()
-
-    made = backup.create(DB, artifacts, memory, TODAY, traces)
-    assert made.files == 3
-    with zipfile.ZipFile(made.path) as zf:
-        assert "traces/phoenix.db" in zf.namelist()
+    made = backup.create(DB, artifacts, memory, TODAY)
+    assert made.files == 2
+    # As a backup made before the switch to Langfuse: it also holds Phoenix's trace store.
+    manifest = backup.verify(made.path)
+    manifest["files"]["traces/phoenix.db"] = hashlib.sha256(b"spans").hexdigest()
+    with zipfile.ZipFile(made.path, "a") as zf:
+        zf.writestr("traces/phoenix.db", b"spans")
+        zf.writestr("manifest.json", json.dumps(manifest))
 
     admin(f"truncate {TABLES} restart identity cascade")
     result = backup.restore(made.path, ADMIN, tmp_path / "new/a", tmp_path / "new/m")

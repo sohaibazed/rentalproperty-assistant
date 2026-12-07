@@ -1,25 +1,23 @@
-"""Backup and restore: the database, artifacts/, memory/ and the traces in one zip file.
+"""Backup and restore: the database, artifacts/ and memory/ in one zip file.
 
 Every backup is a full copy, so any single file restores by itself. The zip holds:
 - db/<table>.csv   every table in the public schema, all read in one snapshot;
 - artifacts/...    reports, leases, receipts and chat uploads (not the backups folder itself);
 - memory/...       memory.md, the owner's rules;
-- traces/phoenix.db  Phoenix's trace store (every Claude call), copied as one snapshot;
 - manifest.json    row counts and SHA-256 checksums, checked after writing and on restore.
 
 Backups are written to artifacts/backups/. The zip is not encrypted: it holds the same private
 data as the rest of artifacts/, so keep it on disks you trust.
 
-Restore puts back the database, artifacts/ and memory/. It does not put back the traces:
-Phoenix must be stopped while its file is replaced, so that is a manual step (see SETUP.md).
+Restore puts back the database, artifacts/ and memory/. A backup made while the traces were
+kept by Phoenix also holds traces/phoenix.db; restore leaves that file in the zip. The traces
+are in Langfuse now, which is not part of this backup (see SETUP.md).
 """
 
 import csv
 import hashlib
 import json
 import logging
-import sqlite3
-import tempfile
 import zipfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -36,8 +34,7 @@ PREFIX, SUFFIX = "rental-backup-", ".zip"
 KEEP_DAILY = 30                   # the newest backups
 KEEP_MONTHLY = 12                 # plus the first backup of each of the last 12 months
 CHUNK = 1024 * 1024
-TRACES_PREFIX = "traces"
-TRACES_DB = "phoenix.db"          # Phoenix's SQLite file inside the traces folder
+TRACES_PREFIX = "traces"          # in older backups only: Phoenix's trace store
 
 
 @dataclass(frozen=True)
@@ -56,13 +53,12 @@ class Restore:
     written: int = 0
     unchanged: int = 0
     different: list[str] = field(default_factory=list)   # on disk with other content; kept
-    traces_skipped: bool = False     # the zip holds traces; restore leaves them in the zip
+    traces_skipped: bool = False     # an older zip holds traces; restore leaves them in it
 
 
 # --- Create -------------------------------------------------------------------------------
 
-def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date,
-           traces_dir: Path | None = None) -> Backup:
+def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date) -> Backup:
     """Write today's backup, check it, then delete backups the retention rule no longer keeps."""
     backup_dir = artifacts_dir / BACKUP_DIR
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -77,8 +73,6 @@ def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date,
             _export_tables(db_url, zf, manifest)
             _add_folder(zf, "artifacts", artifacts_dir, manifest, skip=backup_dir)
             _add_folder(zf, "memory", memory_dir, manifest)
-            if traces_dir is not None:
-                _add_traces(zf, traces_dir, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2))
         verify(partial)
         partial.replace(final)
@@ -121,29 +115,6 @@ def _add_folder(zf: zipfile.ZipFile, prefix: str, folder: Path, manifest: dict,
             continue
         name = f"{prefix}/{path.relative_to(folder).as_posix()}"
         manifest["files"][name] = _write(zf, name, _chunks(path))
-
-
-def _add_traces(zf: zipfile.ZipFile, traces_dir: Path, manifest: dict) -> None:
-    """Add a snapshot of Phoenix's trace store, taken while Phoenix keeps running.
-
-    The file is copied with SQLite's own backup, not read byte by byte: Phoenix writes to it
-    all the time, and a plain copy of a file that changes halfway can be unreadable.
-    """
-    source = traces_dir / TRACES_DB
-    if not source.is_file():
-        return                                         # tracing is off, or nothing traced yet
-    with tempfile.TemporaryDirectory() as tmp:
-        snapshot = Path(tmp) / TRACES_DB
-        # mode=ro: the app only reads the trace store (its folder is mounted read-only).
-        live = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)
-        copy = sqlite3.connect(snapshot)
-        try:
-            live.backup(copy)
-        finally:
-            live.close()
-            copy.close()
-        name = f"{TRACES_PREFIX}/{TRACES_DB}"
-        manifest["files"][name] = _write(zf, name, _chunks(snapshot))
 
 
 def _chunks(path: Path) -> Iterator[bytes]:
@@ -230,7 +201,7 @@ def restore(zip_path: Path, db_url: str, artifacts_dir: Path, memory_dir: Path,
             _restore_tables(conn, zf, manifest["tables"], result)
         for name, digest in manifest["files"].items():
             if name.startswith(f"{TRACES_PREFIX}/"):
-                result.traces_skipped = True           # put back by hand; see the module text
+                result.traces_skipped = True           # see the module text
                 continue
             _restore_file(zf, name, digest, artifacts_dir, memory_dir, overwrite, result)
     return result

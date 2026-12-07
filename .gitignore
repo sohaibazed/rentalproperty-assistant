@@ -8,9 +8,8 @@ reference/*
 !reference/.gitkeep
 artifacts/*
 !artifacts/.gitkeep
-# Phoenix traces: full prompts, replies and tool results
-traces/*
-!traces/.gitkeep
+# Phoenix's old trace store, from before the switch to Langfuse: full prompts and replies
+traces/
 
 # Python
 .venv/

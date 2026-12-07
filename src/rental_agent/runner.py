@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from rental_agent import backup, db, memory, tracing
-from rental_agent.config import Settings, traces_dir
+from rental_agent.config import Settings
 from rental_agent.jobs import email_sync, lease, rent_research, tax_protest, tax_report
 
 
@@ -163,7 +163,7 @@ async def _run_job(job: str, params: Mapping[str, Any], settings: Settings) -> O
 
     if job == "backup":
         b = backup.create(settings.db_url, settings.artifacts_dir, memory.path().parent,
-                          date.today(), traces_dir())
+                          date.today())
         summary = [(f"Saved {b.tables} tables ({b.rows:,} rows) and {b.files} files, "
                     f"{b.path.stat().st_size / 1_000_000:.1f} MB.")]
         if b.removed:

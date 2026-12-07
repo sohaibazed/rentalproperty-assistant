@@ -44,7 +44,7 @@ import-document:  ## Preview a document import; APPLY=1 saves. FILE= and DATA= u
 	@test -n "$(FILE)" -a -n "$(DATA)" || { echo "Usage: make import-document FILE=artifacts/imports/x.pdf DATA=artifacts/imports/x.json [APPLY=1]"; exit 1; }
 	docker exec rental-agent python -m rental_agent import-document "/app/$(FILE)" --data "/app/$(DATA)" $(if $(APPLY),--apply)
 
-backup:  ## Back up the database, artifacts/, memory/ and the traces now (the scheduler does this daily)
+backup:  ## Back up the database, artifacts/ and memory/ now (the scheduler does this daily)
 	docker exec rental-agent python -m rental_agent backup
 
 # RESTORE_DB_URL is read from your shell and passed by name, so it never shows in a command line.
@@ -91,11 +91,8 @@ up: env-file tls-cert  ## Build and start the web UI at https://localhost:8080 (
 	@# Created here, owner-only, so Docker does not create it with open permissions.
 	@mkdir -p "$(RENTAL_CONFIG_DIR)/data" && chmod 700 "$(RENTAL_CONFIG_DIR)/data"
 	$(COMPOSE) up -d --build
-	@# Runs inside the app container, which reads the login from the mounted env file.
-	@docker exec rental-agent python -m rental_agent phoenix-login \
-	  || echo "Traces are still recorded. Run make up again to set the Phoenix login."
 	@echo "Open https://localhost:8080 (the browser warns once about the self-signed certificate)"
-	@echo "Traces of every Claude call: http://localhost:6006 (same email and password)"
+	@echo "Traces of every Claude call: http://localhost:3000 (Langfuse; see SETUP.md, Traces)"
 
 down: env-file  ## Stop the web UI (your settings stay in the env file)
 	$(COMPOSE) down

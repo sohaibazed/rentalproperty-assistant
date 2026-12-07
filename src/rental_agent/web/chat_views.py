@@ -70,7 +70,7 @@ class ChatManager:
         try:
             # Own thread + loop, like jobs: tool calls do blocking database work.
             # to_thread copies this context, so the turn's Claude calls land under this span,
-            # and every turn of one chat is grouped as one session in Phoenix.
+            # and every turn of one chat is grouped as one session in Langfuse.
             with tracing.span("chat turn", input=text, session=f"chat-{chat_id}") as current:
                 result = await asyncio.to_thread(asyncio.run, self.turn_fn(
                     settings, model=model, text=text, files=files, session_id=session_id,

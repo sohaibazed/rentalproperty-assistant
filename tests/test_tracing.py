@@ -1,4 +1,4 @@
-"""Tracing spans; no Phoenix needed (spans are collected in memory)."""
+"""Tracing spans; no Langfuse needed (spans are collected in memory)."""
 
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
@@ -17,11 +17,17 @@ def spans(monkeypatch):
     return exporter
 
 
-def test_setup_does_nothing_without_an_endpoint(monkeypatch):
-    monkeypatch.delenv(tracing.ENDPOINT_VAR, raising=False)
+def test_setup_does_nothing_without_a_host(monkeypatch):
+    monkeypatch.delenv(tracing.HOST_VAR, raising=False)
     assert tracing.setup() is False
 
 
+def test_setup_does_nothing_without_the_api_keys(monkeypatch, tmp_path):
+    monkeypatch.setenv(tracing.HOST_VAR, "http://localhost:3000")
+    monkeypatch.setenv("RENTAL_ENV_FILE", str(tmp_path / "rental.env"))   # no such file
+    monkeypatch.delenv(tracing.PUBLIC_KEY_VAR, raising=False)
+    monkeypatch.delenv(tracing.SECRET_KEY_VAR, raising=False)
+    assert tracing.setup() is False
 
 
 def test_span_records_input_output_session_and_parent(spans):
@@ -36,6 +42,7 @@ def test_span_records_input_output_session_and_parent(spans):
     assert parent.attributes["input.value"] == '{"dry_run": true}'
     assert parent.attributes["output.value"] == "done"
     assert parent.attributes["session.id"] == "chat-7"
+    assert child.attributes["session.id"] == "chat-7"
     assert not parent.status.is_ok
 
 

@@ -98,7 +98,7 @@ def test_unknown_secret_name_rejected(env):
 
 
 def test_store_gives_jobs_the_settings_secrets_but_not_the_logins(env):
-    (env / "rental.env").write_text("RENTAL_UI_PASSWORD='pw'\nPHOENIX_API_KEY='k'\n")
+    (env / "rental.env").write_text("RENTAL_UI_PASSWORD='pw'\nLANGFUSE_SECRET_KEY='k'\n")
     store = SecretStore(env / "rental.env")
     store.set("GMAIL_TOKEN", '{\n  "refresh_token": "r"\n}')          # pasted on several lines
     assert store.load() == {"GMAIL_TOKEN": '{"refresh_token":"r"}'}

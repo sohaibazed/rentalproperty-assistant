@@ -18,9 +18,11 @@ services:
     environment:
       RENTAL_PUBLIC_URL: https://localhost:8080
       TZ: America/Chicago              # Plano, TX: the scheduler's "today"
-      # Every Claude call, tool call and job run is sent to the phoenix service below.
+      # Every Claude call, tool call and job run is sent to Langfuse, which runs as its own
+      # stack on this Mac (SETUP.md, Traces). The project's two API keys are in the env file.
+      # While Langfuse is stopped the app works as usual; those traces are lost.
       # Remove this line to turn tracing off.
-      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+      LANGFUSE_HOST: http://host.docker.internal:3000
     secrets:
       - rental_tls_cert
       - rental_tls_key
@@ -34,41 +36,11 @@ services:
       - ./config:/app/config:ro        # email_sources.toml, models.toml
       - ./memory:/app/memory           # memory.md: your standing rules (editable on the Memory page)
       - ./prompts:/app/prompts         # agent-prompts.md (editable on the Prompts page)
-      - ./traces:/app/traces:ro        # Phoenix's trace store; read only, for the daily backup
     # The app runs as a non-root user that can't modify its own code (root-owned) and only
     # writes to the env file's folder, artifacts/, memory/ and prompts/.
     tmpfs:
       - /tmp
       - /home/agent
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
-
-  # Arize Phoenix: stores and shows a trace of every Claude call (prompt, reply, each tool
-  # call with its input and output, tokens, cost) and every job run. Open http://localhost:6006
-  # and sign in with your web UI email and password.
-  # The traces hold the same private data as artifacts/ (lease text, tenant names, emails).
-  # They stay in ./traces on this Mac; nothing is sent anywhere else.
-  phoenix:
-    image: arizephoenix/phoenix:version-22.1.0
-    container_name: rental-agent-phoenix
-    ports:
-      - "127.0.0.1:6006:6006"          # this Mac only; not reachable from your network or the tunnel
-    environment:
-      PHOENIX_WORKING_DIR: /traces     # the SQLite trace store (phoenix.db)
-      # Login required, for the page and for sending traces. Sign in with your web UI email
-      # and password: `make up` copies them into a Phoenix account after each start.
-      PHOENIX_ENABLE_AUTH: "true"
-      # Phoenix reads these three from environment variables only, so they also show in
-      # `docker inspect rental-agent-phoenix` on this Mac. They come from the env file.
-      PHOENIX_SECRET: ${PHOENIX_SECRET:?run make init-env}             # signs login sessions
-      PHOENIX_ADMIN_SECRET: ${PHOENIX_API_KEY:?run make init-env}      # the app's key for sending traces
-      # Phoenix's built-in account, admin@localhost, can't be removed or renamed. It gets a
-      # random password that you never need; your own account is the one you sign in with.
-      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:?run make init-env}
-      PHOENIX_TELEMETRY_ENABLED: "false"   # no usage statistics sent to Arize
-    volumes:
-      - ./traces:/traces
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped

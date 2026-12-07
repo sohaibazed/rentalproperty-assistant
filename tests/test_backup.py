@@ -1,7 +1,6 @@
 """Backup retention and file handling; no database needed."""
 
 import hashlib
-import sqlite3
 import zipfile
 from datetime import date, timedelta
 
@@ -93,32 +92,3 @@ def test_verify_catches_a_changed_member(tmp_path):
         zf.writestr("manifest.json", __import__("json").dumps(manifest))
     with pytest.raises(RuntimeError, match="does not match"):
         backup.verify(path)
-
-
-def test_traces_are_backed_up_as_a_readable_snapshot(tmp_path):
-    traces = tmp_path / "traces"
-    traces.mkdir()
-    live = sqlite3.connect(traces / "phoenix.db")
-    live.execute("pragma journal_mode=wal")              # as Phoenix runs it
-    live.execute("create table spans (name text)")
-    live.execute("insert into spans values ('job sync-email')")
-    live.commit()                                        # left open: Phoenix is still running
-
-    manifest = {"files": {}}
-    with zipfile.ZipFile(tmp_path / "b.zip", "w") as zf:
-        backup._add_traces(zf, traces, manifest)
-    live.close()
-
-    assert list(manifest["files"]) == ["traces/phoenix.db"]
-    with zipfile.ZipFile(tmp_path / "b.zip") as zf:
-        zf.extract("traces/phoenix.db", tmp_path / "out")
-    copy = sqlite3.connect(tmp_path / "out/traces/phoenix.db")
-    assert copy.execute("select name from spans").fetchall() == [("job sync-email",)]
-    copy.close()
-
-
-def test_backup_without_a_trace_store_adds_nothing(tmp_path):
-    manifest = {"files": {}}
-    with zipfile.ZipFile(tmp_path / "b.zip", "w") as zf:
-        backup._add_traces(zf, tmp_path / "no-traces", manifest)
-    assert manifest["files"] == {}

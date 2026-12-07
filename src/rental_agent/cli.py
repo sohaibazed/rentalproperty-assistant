@@ -23,9 +23,7 @@ from rental_agent import (
     envfile,
     gmail,
     memory,
-    phoenix_login,
     runner,
-    tracing,
 )
 from rental_agent.config import (
     artifacts_dir,
@@ -33,16 +31,12 @@ from rental_agent.config import (
     gmail_client_secrets_path,
     gmail_token_path,
     load_settings,
-    setting,
 )
 from rental_agent.web.secrets import SecretStore
 
 # Random values `init-env` creates; nobody types them.
 GENERATED = {
     "RENTAL_SECRET_KEY": "signs the web UI's login sessions",
-    "PHOENIX_SECRET": "signs Phoenix's login sessions",
-    "PHOENIX_API_KEY": "the key the app sends its traces to Phoenix with",
-    "PHOENIX_ADMIN_PASSWORD": "password of Phoenix's built-in admin@localhost account",
 }
 ENV_FILE_HEADER = """\
 # Rental Agent: every secret and login, in plain text. Keep this file private.
@@ -96,8 +90,6 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("init-env",
                    help="create the env file: asks for a login, generates the other secrets")
-    sub.add_parser("phoenix-login",
-                   help="give Phoenix (the trace viewer) the web UI's email and password")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -112,9 +104,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "init-env":
         return _init_env()
-
-    if args.command == "phoenix-login":
-        return _phoenix_login()
 
     # The database URL and keys saved on the Settings page are in the env file.
     settings = load_settings(SecretStore.from_env().load())
@@ -191,25 +180,6 @@ def _init_env() -> int:
     return 0
 
 
-def _phoenix_login() -> int:
-    values = {
-        "PHOENIX_COLLECTOR_ENDPOINT": os.environ.get(tracing.ENDPOINT_VAR),
-        "PHOENIX_API_KEY": setting(tracing.API_KEY_VAR),
-        "RENTAL_UI_USERNAME": (setting("RENTAL_UI_USERNAME") or "").strip().lower(),
-        "RENTAL_UI_PASSWORD": setting("RENTAL_UI_PASSWORD"),
-    }
-    if missing := [name for name, value in values.items() if not value]:
-        print(f"Not set: {', '.join(missing)}.", file=sys.stderr)
-        return 1
-    try:
-        done = phoenix_login.ensure(*values.values())
-    except phoenix_login.PhoenixError as exc:
-        print(f"Phoenix login not set: {exc}", file=sys.stderr)
-        return 1
-    print(f"Phoenix login for {values['RENTAL_UI_USERNAME']}: {done}.")
-    return 0
-
-
 def _restore_backup(file: Path, overwrite: bool) -> int:
     # The owner's login, given for this one run and never stored: the app's own role can't
     # reset ID counters, and a restore may be the first thing done on a new database.
@@ -228,8 +198,8 @@ def _restore_backup(file: Path, overwrite: bool) -> int:
     print(f"Restored {r.tables} tables ({r.rows:,} rows).")
     print(f"Files: {r.written} written, {r.unchanged} already there.")
     if r.traces_skipped:
-        print("Traces were not restored. To put them back, stop Phoenix and copy "
-              "traces/phoenix.db out of the zip; see SETUP.md.")
+        print("This backup holds Phoenix traces (traces/phoenix.db). They were left in "
+              "the zip; see SETUP.md.")
     if r.different:
         print(f"{len(r.different)} file(s) on disk differ from the backup and were kept "
               "(run again with --overwrite to replace them):")

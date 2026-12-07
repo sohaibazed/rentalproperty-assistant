@@ -93,7 +93,8 @@ This runs once. It asks for the email and password you will sign in with, and cr
 | In the env file | What it is |
 |---|---|
 | `RENTAL_UI_USERNAME`, `RENTAL_UI_PASSWORD` | The email and password you sign in with. You choose them. |
-| `RENTAL_SECRET_KEY`, `PHOENIX_SECRET`, `PHOENIX_API_KEY`, `PHOENIX_ADMIN_PASSWORD` | Random values the app and the trace viewer need. Generated for you. |
+| `RENTAL_SECRET_KEY` | A random value that signs your login session. Generated for you. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional: the keys the app sends its traces with. You copy them in (section [Traces](#traces)). |
 | `RENTAL_DB_URL`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_CLIENT_CONFIG`, `GMAIL_TOKEN` | What you save later on the **Settings** page (sections 3 to 5). |
 
 - **Plain text.** The file is not encrypted. Anyone who can read it has your database, your
@@ -404,24 +405,40 @@ Restart with `make up` after changing code, templates or prompts.
 | LLCs, properties, rent, expenses, leases, research, document text, chats, job runs | Supabase |
 | `memory/` (your rules) | Folder on your Mac |
 | `artifacts/` (reports, leases, tax files, receipts, chat uploads) | Folder on your Mac |
-| `traces/` (a trace of every Claude call; see [Traces](#traces)) | Folder on your Mac |
+| A trace of every Claude call (see [Traces](#traces)) | Langfuse, a separate stack on your Mac with its own data folder |
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
-| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Phoenix's secrets, Cloudflare Tunnel token (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
+| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Langfuse API keys, Cloudflare Tunnel token (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
 | Chat session files (safe to lose) | `~/.config/rental-agent/data/` on your Mac |
 | Docker volumes | None. Removing the containers or Docker's volumes loses nothing. |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
-`memory/`, `artifacts/`, `traces/`, `reference/` and `data/` are excluded from git and from the
+`memory/`, `artifacts/`, `reference/` and `data/` are excluded from git and from the
 Docker image.
 
 ### Traces
 
-`make up` also starts [Arize Phoenix](https://phoenix.arize.com), a trace viewer, in its own
-container. Open **http://localhost:6006**, sign in, and choose the `rental-agent` project.
+The app sends a trace of every Claude call to [Langfuse](https://langfuse.com). Langfuse is
+not part of this repo: it runs as its own stack on this Mac, in `~/claude/langfuse-stack`,
+and other projects can send their traces to it too. Its `README.md` has the details.
 
-Sign in with the **same email and password as the web UI**. `make up` copies them into a
-Phoenix account after each start.
+Set it up once:
+
+1. In `~/claude/langfuse-stack`, run `make init-env` (it asks for a login email and password)
+   and then `make up`.
+2. Open `~/.config/langfuse-stack/langfuse.env`. Copy the values of
+   `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` and `LANGFUSE_INIT_PROJECT_SECRET_KEY` into
+   `~/.config/rental-agent/rental.env`, as two new lines:
+
+   ```
+   LANGFUSE_PUBLIC_KEY='pk-lf-...'
+   LANGFUSE_SECRET_KEY='sk-lf-...'
+   ```
+
+3. Run `make up` here.
+
+Open **http://localhost:3000**, sign in with the Langfuse login, and choose the `rental-agent`
+project.
 
 | You see | What it holds |
 |---|---|
@@ -432,27 +449,24 @@ Phoenix account after each start.
 | `ClaudeAgentSDK.query` | One Claude call: prompt, reply, model, tokens and cost |
 | Under a Claude call | Each tool Claude used (your records, WebSearch, WebFetch, research subagents), with its input and output |
 
-- **Where:** Phoenix keeps everything in `traces/phoenix.db` on your Mac. Nothing is sent
-  anywhere else, and Phoenix's own usage statistics are turned off.
+- **Where:** Langfuse keeps everything in `~/claude/langfuse-stack/data` on your Mac. Nothing
+  is sent anywhere else, and Langfuse's own usage statistics are turned off.
 - **Private data:** the traces hold full prompts and replies: lease text, tenant names, email
   bodies. They are not encrypted, like `artifacts/`.
-- **Login:** the Phoenix page is open to this Mac only (not your network, not the Cloudflare Tunnel) and
-  asks for the login above. The app sends its traces with a key of its own, `PHOENIX_API_KEY`
-  in the env file; `make init-env` generated it and Phoenix's two other secrets.
-- **Changing the password or email:** change it in the env file and run `make up`; Phoenix
-  follows. Don't change the password on Phoenix's own profile page: the
-  next `make up` sets it back. After a changed email, the account with the old email stays
-  in Phoenix until you delete it under **Settings** there.
-- **The built-in account:** Phoenix always has an `admin@localhost` account that can't be
-  removed. It has a random password (`PHOENIX_ADMIN_PASSWORD` in the env file), and you don't need it.
-- **Secrets in the container:** Phoenix takes its secrets from environment variables only, so
-  `docker inspect rental-agent-phoenix` on this Mac shows them. The app reads its own from
-  the env file.
-- **Kept forever:** Phoenix does not delete old traces. To start over, run `make down`, delete
-  `traces/phoenix.db*`, and run `make up`.
-- **Turn it off:** remove `PHOENIX_COLLECTOR_ENDPOINT` from `docker-compose.yml`.
+- **Login:** the Langfuse page is open to this Mac only (not your network, not the Cloudflare
+  Tunnel). Its login is separate from the web UI's: changing one does not change the other.
+  Change the Langfuse password on the Langfuse page.
+- **Cost:** Langfuse works out the cost from its own price list, so it can differ a little
+  from the Dashboard's cost card, which uses the amount Claude reports.
+- **When Langfuse is stopped:** the app works as usual. The traces of that time are lost.
+- **Not in the backup:** the daily backup does not hold the traces.
+- **Turn it off:** remove `LANGFUSE_HOST` from `docker-compose.yml`.
 - **From the command line:** `make` jobs that run on your Mac are traced only when you set
-  `PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006` and `PHOENIX_API_KEY` (see `.env.example`).
+  `LANGFUSE_HOST=http://localhost:3000` (see `.env.example`). The keys are read from the env
+  file.
+- **Traces from before the switch to Langfuse:** they are in `traces/phoenix.db`, the file of
+  the trace viewer used before (Arize Phoenix). The app no longer reads or backs up that file.
+  Delete the `traces/` folder when you no longer need them.
 
 ### Backup and restore
 
@@ -465,13 +479,12 @@ Jobs page. Each zip is a full copy and restores by itself:
 | `db/<table>.csv` | Every database table, all read at the same moment |
 | `artifacts/` | Reports, leases, receipts and chat uploads |
 | `memory/` | `memory.md` |
-| `traces/phoenix.db` | The trace store, copied as one snapshot while Phoenix runs |
 | `manifest.json` | Row counts and checksums, checked after each backup and before a restore |
 
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
 - **Alerts:** the Dashboard shows a failed backup, or no backup for more than 3 days.
-- **Not in the zip:** `reference/` and `config/` (your own files) and `~/.config/rental-agent/` (the
-  env file, the chat's session files). Keep that folder in your
+- **Not in the zip:** `reference/` and `config/` (your own files), the traces in Langfuse, and
+  `~/.config/rental-agent/` (the env file, the chat's session files). Keep that folder in your
   Mac's own backup.
 - **Not encrypted:** the zip holds tenant, LLC and lease details in plain text, like the rest
   of `artifacts/`. The backups sit on the same disk as the app, so keep that folder in your
@@ -497,24 +510,8 @@ The tables load in one transaction: if anything fails, the database stays empty.
 are already on disk with other content are kept and listed; add `OVERWRITE=1` to replace
 them. To get back a single file, open the zip in Finder instead.
 
-The restore does not put back the traces, because Phoenix must be stopped while its file is
-replaced. To put them back:
-
-```bash
-docker compose stop phoenix
-```
-
-```bash
-rm -f traces/phoenix.db traces/phoenix.db-wal traces/phoenix.db-shm
-```
-
-```bash
-unzip artifacts/backups/rental-backup-YYYY-MM-DD.zip 'traces/*'
-```
-
-```bash
-docker compose start phoenix
-```
+A backup made before the switch to Langfuse also holds `traces/phoenix.db`. The restore
+leaves that file in the zip.
 
 ## 9. Troubleshooting
 
