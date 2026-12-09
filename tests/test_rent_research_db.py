@@ -91,8 +91,7 @@ def test_dry_run_saves_nothing_and_keeps_the_saved_report(seeded, tmp_path, monk
 
 def test_save_dry_run_from_the_run_page(seeded, tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path))
-    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                 "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     monkeypatch.setattr(rr, "ask_agents", _fake_agents(2700, (2600, 2700, 2800, 2900, 3000)))
@@ -124,7 +123,7 @@ def test_save_dry_run_from_the_run_page(seeded, tmp_path, monkeypatch):
         page = c.post("/runs/1/save-research", headers=origin, follow_redirects=True).text
         assert "Recommendation saved" in page and "Save this recommendation" not in page
 
-        folder = tmp_path / "2027" / "rent-research"
+        folder = tmp_path / "account-1" / "2027" / "rent-research"
         assert sorted(p.name for p in folder.iterdir()) == ["12-oak-st.md"]
         assert rr.DRY_RUN_NOTE not in (folder / "12-oak-st.md").read_text()
         with psycopg.connect(ADMIN) as conn:

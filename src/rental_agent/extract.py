@@ -68,7 +68,7 @@ async def extract(
     options = ClaudeAgentOptions(
         model=model,
         system_prompt=prompts.get("email-extraction").format(properties=_format_properties(properties))
-        + memory.prompt_section(),
+        + memory.prompt_section(db_url),
         tools=[],                # no built-in tools at all
         allowed_tools=[],
         permission_mode="dontAsk",

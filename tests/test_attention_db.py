@@ -158,8 +158,7 @@ def test_urgent_items_come_first(empty_db):
 @pytest.fixture
 def client(empty_db, tmp_path, monkeypatch):
     for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
-                 "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                 "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+                 "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     store = SecretStore(tmp_path / "rental.env")

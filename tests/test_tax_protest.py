@@ -6,10 +6,16 @@ import pytest
 from claude_agent_sdk import ResultMessage
 from pypdf import PdfReader
 
-from rental_agent import collin_cad, runner
+from rental_agent import collin_cad, memory, runner
 from rental_agent.config import Settings
 from rental_agent.jobs import rent_research as rr
 from rental_agent.jobs import tax_protest as tp
+
+
+@pytest.fixture(autouse=True)
+def no_memory(monkeypatch):
+    """The agents' prompts add the account's memory, which is kept in the database."""
+    monkeypatch.setattr(memory, "prompt_section", lambda db_url: "")
 
 TODAY = date(2027, 4, 20)
 SOURCE = collin_cad.Dataset("abcd-1234", "Collin CAD Appraisal Data - 2027")

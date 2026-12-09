@@ -4,6 +4,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
+from rental_agent import db
 from rental_agent.web.app import create_app
 from rental_agent.web.secrets import SecretStore
 from tests import access
@@ -20,14 +21,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("RENTAL_REFERENCE_DIR", str(tmp_path / "reference"))
     monkeypatch.delenv("RENTAL_DB_URL", raising=False)
-    (tmp_path / "artifacts").mkdir()
-    (tmp_path / "reference").mkdir()
+    # Account 1's folders: the files the tests' requests (account 1) can open.
+    (tmp_path / "artifacts" / "account-1" / "account-1").mkdir(parents=True)
+    (tmp_path / "reference" / "account-1" / "account-1").mkdir(parents=True)
     return tmp_path
 
 
 @pytest.fixture
 def client(env):
-    with TestClient(create_app()) as c:
+    with TestClient(create_app(members=access.members)) as c:
         c.headers.update(access.headers())
         yield c
 
@@ -51,7 +53,7 @@ def test_session_cookie_survives_the_return_from_google(client):
 
 def test_session_cookie_is_secure_when_served_over_https(env, monkeypatch):
     def cookie() -> str:
-        with TestClient(create_app()) as c:
+        with TestClient(create_app(members=access.members)) as c:
             c.headers.update(access.headers())
             return session_cookie(c)
 
@@ -72,7 +74,7 @@ def test_every_page_needs_a_valid_cloudflare_access_token(env):
         # Anything that reaches the container without Cloudflare could set this header.
         "email header alone": {"Cf-Access-Authenticated-User-Email": access.OWNER},
     }
-    with TestClient(create_app()) as c:
+    with TestClient(create_app(members=access.members)) as c:
         for case, headers in refused.items():
             for path in ("/", "/static/style.css", "/files/x.pdf"):
                 assert c.get(path, headers=headers).status_code == 401, (case, path)
@@ -152,7 +154,7 @@ def test_bad_job_input_rejected(client):
 def test_downloads_stay_inside_artifacts(client, env):
     tmp_path = env
     (tmp_path / "secret.txt").write_text("nope")
-    (tmp_path / "artifacts" / "ok.txt").write_text("fine")
+    (tmp_path / "artifacts" / "account-1" / "ok.txt").write_text("fine")
     assert client.get("/files/ok.txt").text == "fine"
     assert client.get("/files/../secret.txt").status_code == 404
     assert client.get("/files/%2e%2e/secret.txt").status_code == 404
@@ -160,18 +162,18 @@ def test_downloads_stay_inside_artifacts(client, env):
 
 def test_downloads_fall_back_to_reference(client, env):
     tmp_path = env
-    (tmp_path / "reference" / "leases").mkdir()
-    (tmp_path / "reference" / "leases" / "orig.pdf").write_text("original")
-    (tmp_path / "artifacts" / "same.txt").write_text("artifact")
-    (tmp_path / "reference" / "same.txt").write_text("reference")
+    (tmp_path / "reference" / "account-1" / "leases").mkdir()
+    (tmp_path / "reference" / "account-1" / "leases" / "orig.pdf").write_text("original")
+    (tmp_path / "artifacts" / "account-1" / "same.txt").write_text("artifact")
+    (tmp_path / "reference" / "account-1" / "same.txt").write_text("reference")
     assert client.get("/files/leases/orig.pdf").text == "original"   # an original lease
     assert client.get("/files/same.txt").text == "artifact"          # artifacts/ wins
 
 
 def test_pdfs_open_in_the_browser_other_files_download(client, env):
     tmp_path = env
-    (tmp_path / "artifacts" / "lease.pdf").write_bytes(b"%PDF-1.4")
-    (tmp_path / "artifacts" / "report.xlsx").write_bytes(b"x")
+    (tmp_path / "artifacts" / "account-1" / "lease.pdf").write_bytes(b"%PDF-1.4")
+    (tmp_path / "artifacts" / "account-1" / "report.xlsx").write_bytes(b"x")
     pdf = client.get("/files/lease.pdf").headers
     assert pdf["content-disposition"].startswith("inline")
     assert pdf["content-security-policy"] == "frame-ancestors 'none'"   # lets the viewer run
@@ -181,7 +183,7 @@ def test_pdfs_open_in_the_browser_other_files_download(client, env):
 
 def test_report_html_is_escaped(client, env):
     tmp_path = env
-    (tmp_path / "artifacts" / "r.md").write_text("# Report\n\n| a |\n|---|\n| <script>alert(1)</script> |\n")
+    (tmp_path / "artifacts" / "account-1" / "r.md").write_text("# Report\n\n| a |\n|---|\n| <script>alert(1)</script> |\n")
     page = client.get("/report/r.md").text
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
     assert "<table>" in page
@@ -227,8 +229,62 @@ def test_every_page_has_the_sidebar_with_the_current_group_open(client):
 
 def test_sidebar_shows_who_is_signed_in_and_signs_out_through_access(client):
     page = client.get("/settings").text
-    assert 'title="Signed in as owner@example.com"' in page
+    assert 'title="Signed in as owner@example.com (owner)"' in page
     assert 'href="/cdn-cgi/access/logout"' in page
+    assert "Test · owner" in page                       # one account: no switcher
+
+
+EDITOR, VIEWER = "editor@example.com", "viewer@example.com"
+PEOPLE = {
+    access.OWNER: access.OWNER_MEMBER,
+    EDITOR: db.Member(2, EDITOR, False, {1: ("Test", "editor"), 2: ("Other", "owner")}),
+    VIEWER: db.Member(3, VIEWER, False, {1: ("Test", "viewer")}),
+}
+
+
+@pytest.fixture
+def people(env):
+    with TestClient(create_app(members=PEOPLE.get)) as c:
+        yield c
+
+
+def as_user(c: TestClient, email: str) -> dict:
+    return {**access.headers(email), **ORIGIN}
+
+
+def test_an_email_with_no_account_is_refused(people):
+    r = people.get("/dashboard", headers=access.headers("stranger@example.com"))
+    assert r.status_code == 403 and "isn't a member of any account" in r.text
+
+
+def test_a_viewer_can_look_but_not_change(people):
+    assert people.get("/jobs", headers=as_user(people, VIEWER)).status_code == 200
+    r = people.post("/jobs/backup", headers=as_user(people, VIEWER))
+    assert r.status_code == 403 and "can view this account but not change it" in r.text
+
+
+def test_only_the_admin_opens_settings_and_prompts(people):
+    for path in ("/settings", "/prompts", "/oauth/gmail/start"):
+        assert people.get(path, headers=as_user(people, EDITOR)).status_code == 403, path
+    page = people.get("/jobs", headers=as_user(people, EDITOR)).text
+    assert 'href="/settings"' not in page and 'href="/prompts"' not in page
+
+
+def test_only_owners_open_members(people):
+    # EDITOR is an editor in account 1 (opened first) and owns account 2.
+    assert people.get("/members", headers=as_user(people, EDITOR)).status_code == 403
+    assert 'href="/members"' not in people.get("/jobs", headers=as_user(people, EDITOR)).text
+
+
+def test_switching_accounts(people):
+    headers = as_user(people, EDITOR)
+    page = people.get("/jobs", headers=headers).text
+    assert '<select name="account_id" data-autosubmit' in page          # two accounts
+    assert people.post("/account", data={"account_id": "9"}, headers=headers).status_code == 404
+    r = people.post("/account", data={"account_id": "2"}, headers=headers, follow_redirects=False)
+    assert r.status_code == 303
+    # Now the owner of account 2: Members opens (the database isn't set up here, so it says so).
+    assert people.get("/members", headers=headers).status_code == 200
 
 
 def test_sidebar_lists_chats_on_other_pages(client, monkeypatch):

@@ -55,34 +55,35 @@ def _zip_with(tmp_path, files: dict[str, bytes]):
 
 def test_restore_file_writes_keeps_and_overwrites(tmp_path):
     path, manifest = _zip_with(tmp_path, {"artifacts/2027/lease.pdf": b"signed",
-                                          "memory/memory.md": b"my rules"})
-    artifacts, memory = tmp_path / "artifacts", tmp_path / "memory"
-    memory.mkdir()
-    (memory / "memory.md").write_text("starter")
+                                          "artifacts/notes.md": b"from the backup"})
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "notes.md").write_text("on disk")
 
     def run(overwrite):
         result = backup.Restore()
         with zipfile.ZipFile(path) as zf:
             for name, digest in manifest["files"].items():
-                backup._restore_file(zf, name, digest, artifacts, memory, overwrite, result)
+                backup._restore_file(zf, name, digest, artifacts, overwrite, result)
         return result
 
     first = run(overwrite=False)
     assert (artifacts / "2027/lease.pdf").read_bytes() == b"signed"
-    assert (first.written, first.different) == (1, ["memory/memory.md"])
-    assert (memory / "memory.md").read_text() == "starter"
+    assert (first.written, first.different) == (1, ["artifacts/notes.md"])
+    assert (artifacts / "notes.md").read_text() == "on disk"
 
     second = run(overwrite=True)
     assert (second.written, second.unchanged) == (1, 1)
-    assert (memory / "memory.md").read_text() == "my rules"
+    assert (artifacts / "notes.md").read_text() == "from the backup"
 
 
-@pytest.mark.parametrize("name", ["artifacts/../../etc/x", "data/secret", "artifacts"])
-def test_restore_file_rejects_paths_outside_the_two_folders(tmp_path, name):
+@pytest.mark.parametrize("name", ["artifacts/../../etc/x", "data/secret", "memory/memory.md",
+                                  "artifacts"])
+def test_restore_file_rejects_paths_outside_artifacts(tmp_path, name):
     path, _ = _zip_with(tmp_path, {name: b"x"})
     with zipfile.ZipFile(path) as zf, pytest.raises(RuntimeError, match="Unexpected file"):
         backup._restore_file(zf, name, hashlib.sha256(b"x").hexdigest(), tmp_path / "a",
-                             tmp_path / "m", True, backup.Restore())
+                             True, backup.Restore())
 
 
 def test_verify_catches_a_changed_member(tmp_path):

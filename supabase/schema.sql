@@ -382,13 +382,8 @@ begin
   end loop;
 end $$;
 
--- The owner's sign-in and their membership of account 1. Run once, by hand, with your own
--- email (lowercase), like the role password below:
---   insert into users (email, is_admin) values ('you@example.com', true)
---     on conflict (email) do nothing;
---   insert into memberships (account_id, user_id, role)
---     select 1, id, 'owner' from users where email = 'you@example.com'
---     on conflict do nothing;
+-- Who may sign in to which account: `make add-member` and `make create-account` add them
+-- (SETUP.md, section 3.6), and an account's owners change them on its Members page.
 
 -- The Gmail mailbox a sync run or a looked-at message came from. Null for rows made before
 -- mailboxes were per account.

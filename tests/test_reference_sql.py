@@ -30,5 +30,7 @@ def test_collect_skips_screening_and_redacts(tmp_path):
 
 def test_sql_uses_dollar_quotes_and_upserts():
     sql = build.to_sql([{"path": "notes.md", "category": "notes", "title": "It's",
-                         "pages": None, "content": "O'Brien"}])
+                         "pages": None, "content": "O'Brien"}], 2)
     assert "$doc$O'Brien$doc$" in sql and "on conflict (path) do update" in sql
+    assert "select set_config('app.account_id', '2', false);" in sql
+    assert "from reference/account-2/" in sql

@@ -33,7 +33,8 @@ def manager(tmp_path, monkeypatch):
         logging.getLogger("rental_agent.fake").info("working on %s", job)
         if params.get("fail"):
             raise ValueError("boom")
-        out = settings.artifacts_dir / "out.txt"
+        out = settings.artifacts_dir / "out.txt"         # artifacts/account-1/out.txt
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("x")
         return runner.Outcome(True, ["did it"], [out])
 
@@ -53,7 +54,7 @@ def _row(run_id):
 
 def test_successful_run_is_recorded(manager):
     async def go():
-        run_id = await manager.start("tax-report", {"year": 2025})
+        run_id = await manager.start("tax-report", {"year": 2025}, 1)
         await _wait(manager)
         return run_id
     status, summary, outputs, log, trigger = _row(asyncio.run(go()))
@@ -71,10 +72,10 @@ def test_claude_cost_is_tied_to_the_run(manager, tmp_path, monkeypatch):
 
     async def go():
         manager.run_fn = with_calls
-        first = await manager.start("sync-email", {})
+        first = await manager.start("sync-email", {}, 1)
         await _wait(manager)
         manager.run_fn = original
-        second = await manager.start("tax-report", {})
+        second = await manager.start("tax-report", {}, 1)
         await _wait(manager)
         return first, second
     first, second = asyncio.run(go())
@@ -100,7 +101,7 @@ def test_claude_cost_is_tied_to_the_run(manager, tmp_path, monkeypatch):
 
 def test_failed_run_keeps_the_traceback(manager):
     async def go():
-        run_id = await manager.start("tax-report", {"fail": True})
+        run_id = await manager.start("tax-report", {"fail": True}, 1)
         await _wait(manager)
         return run_id
     status, summary, outputs, log, _ = _row(asyncio.run(go()))
@@ -119,12 +120,13 @@ def test_one_job_at_a_time(manager):
             return await original(job, params, settings)
 
         manager.run_fn = slow
-        await manager.start("tax-report", {})
+        await manager.start("tax-report", {}, 1)
         with pytest.raises(RuntimeError, match="Another job is running"):
-            await manager.start("tax-report", {})
+            await manager.start("tax-report", {}, 1)
+        assert manager.busy(1) and not manager.busy(2)
         gate.set()
         await _wait(manager)
-        assert not manager.busy
+        assert not manager.busy(1)
     asyncio.run(go())
 
 

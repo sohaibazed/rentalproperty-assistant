@@ -2,6 +2,7 @@
 prompts pages."""
 
 import asyncio
+import contextvars
 import json
 import re
 from dataclasses import dataclass
@@ -55,13 +56,17 @@ class ChatManager:
     def busy(self, chat_id: int) -> bool:
         return chat_id in self.live
 
-    async def start(self, chat_id: int, *, model: str, text: str, files: list[tuple[str, Path]],
-                    session_id: str | None, history: str) -> None:
+    async def start(self, chat_id: int, account_id: int, *, model: str, text: str,
+                    files: list[tuple[str, Path]], session_id: str | None, history: str) -> None:
         if self.busy(chat_id):
             raise RuntimeError("Still answering the last message in this chat.")
         live = LiveTurn()
         self.live[chat_id] = live
-        task = asyncio.create_task(self._run(chat_id, live, model, text, files, session_id, history))
+        # The turn's tools read and write the account of the chat, whatever happens meanwhile.
+        context = contextvars.copy_context()
+        context.run(db.current_account.set, account_id)
+        task = asyncio.create_task(self._run(chat_id, live, model, text, files, session_id, history),
+                                   context=context)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
@@ -123,12 +128,15 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
     def chat_page(request: Request, chat_id: int | None, search: str | None) -> HTMLResponse:
         conn, db_error = connect()
         current, messages, chat_list, properties, attention_count = None, [], [], [], 0
+        memory_rules = 0
         expense_categories = categories.SCHEDULE_E_CATEGORIES
         if conn:
             with conn:
                 chat_list = sidebar(conn, search)
                 properties = db.properties_list(conn)
                 expense_categories = categories.load(conn)
+                memory_rules = sum(1 for line in memory.read(conn).splitlines()
+                                   if line.lstrip().startswith("- "))
                 if chat_id is None:      # the home page only, to keep open chats fast
                     attention_count = len(attention.items(conn, datetime.now().date()))
                 else:
@@ -138,7 +146,6 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                     messages = db.chat_messages(conn, chat_id)
         for m in messages:
             m["html"] = render_markdown(m["content"]) if m["role"] == "assistant" else None
-        memory_rules = sum(1 for line in memory.read().splitlines() if line.lstrip().startswith("- "))
         return page(request, "chat.html", chat=current, messages=messages, chats=chat_list,
                     search=search or "", db_error=db_error, models=chat.MODELS,
                     model=(current or {}).get("model") or load_default_models().chat,
@@ -209,7 +216,7 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                 files.append((str(path.relative_to(artifacts_dir())), path))
             db.add_chat_message(conn, chat_id, "user", text, attachments=[r for r, _ in files])
             conn.commit()
-        await chats.start(chat_id, model=model, text=text, files=files,
+        await chats.start(chat_id, request.state.account_id, model=model, text=text, files=files,
                           session_id=current.get("sdk_session_id"), history=_history(earlier))
         return RedirectResponse(f"/c/{chat_id}", status_code=303)
 
@@ -256,9 +263,9 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                     prop["status"] = "done"
                 elif prop["kind"] == "memory":
                     rule = " ".join(str(form.get("rule") or prop["data"]["rule"]).split())
-                    memory.append_rule(rule)
+                    memory.append_rule(conn, rule)
                     prop["data"]["rule"] = rule
-                    prop["status"], prop["result"] = "done", "Added to memory.md."
+                    prop["status"], prop["result"] = "done", "Added to memory."
                 elif prop["kind"] == "document":
                     source = (artifacts_dir() / prop["data"]["attachment"]).resolve()
                     uploads = (artifacts_dir() / "chat-uploads").resolve()
@@ -296,7 +303,8 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                     options = {k: ("on" if v is True else "" if v in (None, False) else str(v))
                                for k, v in prop["data"]["options"].items()}
                     params = runner.parse_params(prop["data"]["job"], options)
-                    run_id = await jobs.start(prop["data"]["job"], params)
+                    run_id = await jobs.start(prop["data"]["job"], params,
+                                              request.state.account_id)
                     prop["status"], prop["result"] = "done", f"Started run #{run_id}."
                     prop["run_id"] = run_id
                 else:
@@ -329,13 +337,22 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
 
     @app.get("/memory", response_class=HTMLResponse)
     async def memory_page(request: Request):
-        text = memory.read()
-        return page(request, "memory.html", text=text, path=memory.path(),
+        conn, db_error = connect()
+        if not conn:
+            return page(request, "memory.html", text="", db_error=db_error)
+        with conn:
+            text = memory.read(conn)
+        return page(request, "memory.html", text=text,
                     too_long=len(text) > memory.MAX_CHARS, max_chars=memory.MAX_CHARS)
 
     @app.post("/memory")
     async def save_memory(request: Request, text: str = Form("")):
-        memory.write(text)
+        conn, db_error = connect()
+        if not conn:
+            flash(request, db_error, "error")
+            return RedirectResponse("/memory", status_code=303)
+        with conn:
+            memory.write(conn, text)
         flash(request, "Memory saved. New chats and job runs will use it.")
         return RedirectResponse("/memory", status_code=303)
 

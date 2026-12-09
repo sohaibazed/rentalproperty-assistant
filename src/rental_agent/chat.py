@@ -422,7 +422,7 @@ def make_tools(settings: Settings, proposals: list[dict[str, Any]], attachments:
                 return _err(f"Not proposed: {exc}")
         return propose("deductions", card)
 
-    @tool("propose_memory", "Show the owner a card to add one standing rule to memory.md.",
+    @tool("propose_memory", "Show the owner a card to add one standing rule to the memory.",
           {"type": "object", "properties": {"rule": {"type": "string"}}, "required": ["rule"]})
     async def propose_memory(args):
         rule = " ".join(str(args.get("rule", "")).split())
@@ -449,7 +449,7 @@ def system_prompt(settings: Settings) -> str:
     listing = "\n".join(f"- id {p['id']}: {p['address']}, {p['city']} {p['zip']} "
                         f"({p['property_type'] or 'type unknown'})" for p in props) or "(none yet)"
     return prompts.get("chat-assistant").format(today=f"{date.today():%A, %B %-d, %Y}",
-                                                properties=listing) + memory.prompt_section()
+                                                properties=listing) + memory.prompt_section(settings.db_url)
 
 
 def content_blocks(text: str, files: list[tuple[str, Path]]) -> list[dict[str, Any]]:

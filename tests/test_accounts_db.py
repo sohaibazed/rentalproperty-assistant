@@ -3,13 +3,19 @@
 Each connection picks its account with set_config('app.account_id'), as the app will.
 """
 
+import contextvars
 import os
 from contextlib import contextmanager
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
-from rental_agent import db
+from rental_agent import db, memory
+from rental_agent.config import account_folder
+from rental_agent.web.app import create_app
+from rental_agent.web.secrets import SecretStore
+from tests import access
 
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -96,6 +102,7 @@ def accounts():
             ids[account] = seed(conn, str(account))
     yield a, b, ids
     clear()
+    admin("delete from memberships where account_id in (%s, %s)", (a, b))
     admin("delete from accounts where id in (%s, %s)", (a, b))
 
 
@@ -123,11 +130,41 @@ def test_each_account_sees_only_its_own_rows(accounts):
 
 def test_the_apps_connection_is_one_account(accounts):
     _, b, ids = accounts
-    with db.connect(DB, b) as conn:
+    db.current_account.set(b)
+    with db.connect(DB) as conn:
         assert [p.id for p in db.load_properties(conn)] == [ids[b]["property"]]
         conn.rollback()    # the account stays set after a rollback
         new = conn.execute("insert into tenants (full_name) values ('New') returning account_id")
         assert new.fetchone()[0] == b
+
+
+def test_no_connection_without_an_account():
+    context = contextvars.Context()          # as a task that never chose an account
+    with pytest.raises(RuntimeError, match="No account chosen"):
+        context.run(db.connect, DB)
+
+
+def test_memory_and_members_belong_to_one_account(accounts):
+    a, b, _ = accounts
+    db.current_account.set(a)
+    with db.connect(DB) as conn:
+        assert memory.read(conn) == memory.STARTER          # nothing saved yet
+        memory.append_rule(conn, "Costco is personal")
+        db.set_member(conn, "pat@example.com", "viewer")
+        db.set_member(conn, "pat@example.com", "editor")    # a second save changes the role
+    db.current_account.set(b)
+    with db.connect(DB) as conn:
+        assert "Costco" not in memory.read(conn)
+        assert "pat@example.com" not in [m["email"] for m in db.members(conn)]
+    db.current_account.set(a)
+    assert "- Costco is personal" in memory.prompt_section(DB)
+    with db.connect(DB) as conn:
+        pat = [m for m in db.members(conn) if m["email"] == "pat@example.com"]
+        assert [m["role"] for m in pat] == ["editor"]
+        db.remove_member(conn, pat[0]["user_id"])
+        assert "pat@example.com" not in [m["email"] for m in db.members(conn)]
+    with db.connect_platform(DB) as conn:
+        assert a not in db.member(conn, "pat@example.com").accounts
 
 
 def test_a_session_without_an_account_sees_and_adds_nothing(accounts):
@@ -166,3 +203,31 @@ def test_a_lease_cannot_point_at_another_accounts_property(accounts):
     with as_account(a) as conn, pytest.raises(psycopg.errors.ForeignKeyViolation):
         conn.execute("insert into leases (property_id, start_date, end_date, monthly_rent) "
                      "values (%s, '2027-01-01', '2027-12-31', 2100)", (ids[b]["property"],))
+
+
+def test_a_member_of_one_account_cant_open_anothers_pages_or_files(accounts, tmp_path,
+                                                                     monkeypatch):
+    a, b, _ = accounts
+    for name, value in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
+                        "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
+    (tmp_path / account_folder(a)).mkdir()
+    (tmp_path / account_folder(a) / "receipt.pdf").write_bytes(b"%PDF A's receipt")
+    db.current_account.set(b)
+    with db.connect(DB) as conn:
+        db.set_member(conn, "bee@example.com", "owner")
+    with as_account(a) as conn:
+        a_chat = conn.execute("select id from chats").fetchone()[0]
+    store = SecretStore(tmp_path / "rental.env")
+    store.set("RENTAL_DB_URL", DB)
+    with TestClient(create_app(store=store)) as c:
+        c.headers.update(access.headers("bee@example.com"))
+        assert "B · owner" in c.get("/dashboard").text
+        assert c.get(f"/c/{a_chat}").status_code == 404
+        assert c.get(f"/files/{account_folder(a)}/receipt.pdf").status_code == 404
+        assert c.get(f"/files/../{account_folder(a)}/receipt.pdf").status_code == 404
+        assert c.get("/files/receipt.pdf").status_code == 404
+        # Nor can they pick account A in the sidebar.
+        assert c.post("/account", data={"account_id": str(a)},
+                      headers={"origin": "http://testserver"}).status_code == 404

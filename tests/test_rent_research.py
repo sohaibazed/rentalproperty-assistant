@@ -6,8 +6,15 @@ from pathlib import Path
 import pytest
 from claude_agent_sdk import ResultMessage
 
+from rental_agent import memory
 from rental_agent.config import Settings
 from rental_agent.jobs import rent_research as rr
+
+
+@pytest.fixture(autouse=True)
+def no_memory(monkeypatch):
+    """The agents' prompts add the account's memory, which is kept in the database."""
+    monkeypatch.setattr(memory, "prompt_section", lambda db_url: "")
 
 FACTS = rr.Facts(1, "12 Oak St, Plano, TX 75024", "single-family house", D(3), D(2), 1800,
                  D(2500), date(2026, 12, 31), 2027, [(2026, D(2500))])

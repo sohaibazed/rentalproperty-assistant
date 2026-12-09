@@ -16,6 +16,7 @@ import os
 import re
 import secrets as pysecrets
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -50,11 +51,15 @@ from rental_agent.jobs import rent_research
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date
 from rental_agent.web import chat_views, move_out_views, reminder_views, review_views
 from rental_agent.web.auth import JWT_HEADER, AccessVerifier
-from rental_agent.web.jobs import JobManager, scheduler
+from rental_agent.web.jobs import JobManager, fail_stale_runs, scheduler
 from rental_agent.web.secrets import GMAIL_TOKEN, SECRETS, SecretStore
 
 HERE = Path(__file__).parent
 PUBLIC_PATHS = {"/healthz"}   # Docker's healthcheck, from inside the container
+# The env file's settings are the platform's, not an account's: only the admin changes them.
+ADMIN_PATHS = ("/settings", "/oauth/", "/prompts")
+OWNER_PATHS = ("/members",)
+SWITCH_ACCOUNT = "/account"   # the one POST a viewer may send
 OAUTH_TTL_SECONDS = 600
 RECENT_RUNS = 10     # runs listed on the Jobs page before "Show all runs"
 ALL_RUNS = 200
@@ -62,11 +67,18 @@ INLINE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
 
 def create_app(store: SecretStore | None = None, manager: JobManager | None = None,
-               chats: chat_views.ChatManager | None = None) -> FastAPI:
+               chats: chat_views.ChatManager | None = None,
+               members: Callable[[str], db.Member | None] | None = None) -> FastAPI:
     store = store or SecretStore.from_env()
     manager = manager or JobManager(store)
     chats = chats or chat_views.ChatManager(store)
     access = AccessVerifier.from_settings()
+
+    def lookup(email: str) -> db.Member | None:
+        with db.connect_platform(manager.db_url()) as conn:
+            return db.member(conn, email)
+
+    members = members or lookup
     public_url = os.environ.get("RENTAL_PUBLIC_URL", "http://localhost:8080").rstrip("/")
     public = urlparse(public_url)
     if public.scheme == "http" and public.hostname in ("localhost", "127.0.0.1"):
@@ -75,8 +87,8 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
         # The DB may not be configured yet; then there's nothing to clean up.
-        with contextlib.suppress(Exception), db.connect(manager.settings().db_url) as conn:
-            db.fail_stale_job_runs(conn)
+        with contextlib.suppress(Exception):
+            fail_stale_runs(manager)
         task = asyncio.create_task(scheduler(manager))
         yield
         task.cancel()
@@ -104,7 +116,33 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
             if not email:
                 return PlainTextResponse(f"Not signed in. Open {public_url}: Cloudflare Access "
                                          "signs you in there.", status_code=401)
-            request.state.user = email
+            try:
+                member = await asyncio.to_thread(members, email)
+            except (RuntimeError, psycopg.Error) as exc:
+                return PlainTextResponse(
+                    f"Can't check your access: {_reason(exc)}. Set RENTAL_DB_URL in the env "
+                    "file (SETUP.md, section 3.5), then run `make up`.", status_code=503)
+            if member is None or not member.accounts:
+                return PlainTextResponse(f"{email} isn't a member of any account. Ask an "
+                                         "account's owner to add you.", status_code=403)
+            # The account picked in the sidebar, if this user still belongs to it.
+            account_id = request.session.get("account_id")
+            if account_id not in member.accounts:
+                account_id = min(member.accounts)
+            role = member.accounts[account_id][1]
+            if path.startswith(ADMIN_PATHS) and not member.is_admin:
+                return PlainTextResponse("Only the platform admin can open this page.",
+                                         status_code=403)
+            if path.startswith(OWNER_PATHS) and role != "owner":
+                return PlainTextResponse("Only the account's owners can open this page.",
+                                         status_code=403)
+            if request.method == "POST" and role == "viewer" and path != SWITCH_ACCOUNT:
+                return PlainTextResponse("You can view this account but not change it.",
+                                         status_code=403)
+            request.state.member, request.state.account_id = member, account_id
+            request.state.role = role
+            # Every database connection and file path of this request is this account's.
+            db.current_account.set(account_id)
         response = await call_next(request)
         # A file shown in the browser's viewer sets its own policy (see download()).
         response.headers.setdefault("Content-Security-Policy", (
@@ -131,7 +169,8 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         flash = request.session.pop("flash", None)
         if "chats" not in ctx:
             ctx["chats"] = sidebar_chats()
-        return templates.TemplateResponse(request, name, {"flash": flash, "busy": manager.busy,
+        busy = manager.busy(request.state.account_id)
+        return templates.TemplateResponse(request, name, {"flash": flash, "busy": busy,
                                                           "nav": name, **ctx})
 
     def sidebar_chats() -> list[dict]:
@@ -161,6 +200,46 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
     @app.get("/healthz", response_class=PlainTextResponse)
     async def healthz():
         return "ok"
+
+    @app.post(SWITCH_ACCOUNT)
+    async def switch_account(request: Request, account_id: int = Form()):
+        if account_id not in request.state.member.accounts:
+            raise HTTPException(404)
+        request.session["account_id"] = account_id
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/members", response_class=HTMLResponse)
+    async def members_page(request: Request):
+        conn, db_error = connect()
+        rows = []
+        if conn:
+            with conn:
+                rows = db.members(conn)
+        return page(request, "members.html", members=rows, roles=db.ROLES, db_error=db_error)
+
+    @app.post("/members")
+    async def save_member(request: Request, email: str = Form(""), role: str = Form("")):
+        email = email.strip().lower()
+        if "@" not in email or role not in db.ROLES:
+            flash(request, "Give an email address and a role.", "error")
+        elif email == request.state.member.email:
+            flash(request, "You can't change your own role.", "error")
+        elif conn := connect()[0]:
+            with conn:
+                db.set_member(conn, email, role)
+            flash(request, f"{email} is now {role}. Add the email to the Cloudflare Access "
+                           "policy too, or they can't sign in.")
+        return RedirectResponse("/members", status_code=303)
+
+    @app.post("/members/{user_id}/remove")
+    async def remove_member(request: Request, user_id: int):
+        if user_id == request.state.member.user_id:
+            flash(request, "You can't remove yourself.", "error")
+        elif conn := connect()[0]:
+            with conn:
+                db.remove_member(conn, user_id)
+            flash(request, "Removed. They can't open this account any more.")
+        return RedirectResponse("/members", status_code=303)
 
     @app.exception_handler(psycopg.errors.UndefinedColumn)
     @app.exception_handler(psycopg.errors.UndefinedTable)
@@ -228,7 +307,7 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
                                                                            "/jobs")
         try:
             params = runner.parse_params(job, dict(form))
-            run_id = await manager.start(job, params)
+            run_id = await manager.start(job, params, request.state.account_id)
         except (ValueError, RuntimeError) as exc:
             flash(request, str(exc), "error")
             return RedirectResponse(back, status_code=303)
@@ -533,6 +612,13 @@ def _claude_budget() -> Decimal | None:
     except InvalidOperation:
         return None
     return budget if budget and budget > 0 else None
+
+
+def _reason(exc: Exception) -> str:
+    """Why the database can't be used, without its connection details."""
+    if isinstance(exc, RuntimeError):
+        return str(exc)
+    return f"can't reach the database ({exc.__class__.__name__})"
 
 
 def _same_origin(request: Request) -> bool:

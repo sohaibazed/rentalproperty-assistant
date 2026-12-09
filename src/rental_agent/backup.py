@@ -1,17 +1,18 @@
-"""Backup and restore: the database, artifacts/ and memory/ in one zip file.
+"""Backup and restore of one account: its database rows and its artifacts/ folder in one zip.
 
-Every backup is a full copy, so any single file restores by itself. The zip holds:
-- db/<table>.csv   every table in the public schema, all read in one snapshot;
+Every backup is a full copy of the account, so any single file restores by itself. The zip holds:
+- db/<table>.csv   every table in the public schema, all read in one snapshot. Row-level
+                   security shows only the account's rows; of the tables shared by all
+                   accounts (accounts, users, memberships), only the account's part is kept;
 - artifacts/...    reports, leases, receipts and chat uploads (not the backups folder itself);
-- memory/...       memory.md, the owner's rules;
 - manifest.json    row counts and SHA-256 checksums, checked after writing and on restore.
 
-Backups are written to artifacts/backups/. The zip is not encrypted: it holds the same private
-data as the rest of artifacts/, so keep it on disks you trust.
+Backups are written to the account's artifacts/backups/. The zip is not encrypted: it holds the
+same private data as the rest of artifacts/, so keep it on disks you trust.
 
-Restore puts back the database, artifacts/ and memory/. A backup made while the traces were
-kept by Phoenix also holds traces/phoenix.db; restore leaves that file in the zip. The traces
-are in Langfuse now, which is not part of this backup (see SETUP.md).
+Restore puts back the database and artifacts/. The account's memory is in its accounts row.
+Older backups also hold memory/memory.md, and those made while the traces were kept by Phoenix
+hold traces/phoenix.db; restore leaves both in the zip.
 """
 
 import csv
@@ -37,6 +38,14 @@ KEEP_DAILY = 30                   # the newest backups
 KEEP_MONTHLY = 12                 # plus the first backup of each of the last 12 months
 CHUNK = 1024 * 1024
 TRACES_PREFIX = "traces"          # in older backups only: Phoenix's trace store
+MEMORY_PREFIX = "memory"          # in older backups only: memory.md, before it moved to accounts
+
+# The tables every account shares are readable in full; a backup keeps only this account's part.
+ACCOUNT_PART = {
+    "accounts": f"id = {db.CURRENT_ACCOUNT}",
+    "memberships": f"account_id = {db.CURRENT_ACCOUNT}",
+    "users": f"id in (select user_id from memberships where account_id = {db.CURRENT_ACCOUNT})",
+}
 
 
 @dataclass(frozen=True)
@@ -56,11 +65,12 @@ class Restore:
     unchanged: int = 0
     different: list[str] = field(default_factory=list)   # on disk with other content; kept
     traces_skipped: bool = False     # an older zip holds traces; restore leaves them in it
+    memory_skipped: bool = False     # an older zip holds memory.md; restore leaves it in it
 
 
 # --- Create -------------------------------------------------------------------------------
 
-def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date) -> Backup:
+def create(db_url: str, artifacts_dir: Path, today: date) -> Backup:
     """Write today's backup, check it, then delete backups the retention rule no longer keeps."""
     backup_dir = artifacts_dir / BACKUP_DIR
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -74,7 +84,6 @@ def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date) -> B
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             _export_tables(db_url, zf, manifest)
             _add_folder(zf, "artifacts", artifacts_dir, manifest, skip=backup_dir)
-            _add_folder(zf, "memory", memory_dir, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2))
         verify(partial)
         partial.replace(final)
@@ -99,9 +108,11 @@ def _export_tables(db_url: str, zf: zipfile.ZipFile, manifest: dict) -> None:
             "select tablename from pg_tables where schemaname = 'public' order by tablename")]
         for table in tables:
             name = sql.Identifier(table)
-            rows = conn.execute(sql.SQL("select count(*) from {}").format(name)).fetchone()[0]
-            query = sql.SQL("copy (select * from {} order by 1) to stdout (format csv, header)")
-            with conn.cursor() as cur, cur.copy(query.format(name)) as copy:
+            where = sql.SQL(f"where {ACCOUNT_PART[table]}" if table in ACCOUNT_PART else "")
+            rows = conn.execute(sql.SQL("select count(*) from {} {}").format(name, where)
+                                ).fetchone()[0]
+            query = sql.SQL("copy (select * from {} {} order by 1) to stdout (format csv, header)")
+            with conn.cursor() as cur, cur.copy(query.format(name, where)) as copy:
                 digest = _write(zf, f"db/{table}.csv", copy)
             manifest["tables"][table] = {"rows": rows, "sha256": digest}
 
@@ -187,8 +198,7 @@ def prune(backup_dir: Path, today: date) -> list[Path]:
 
 # --- Restore ------------------------------------------------------------------------------
 
-def restore(zip_path: Path, db_url: str, artifacts_dir: Path, memory_dir: Path,
-            overwrite: bool = False) -> Restore:
+def restore(zip_path: Path, db_url: str, artifacts_dir: Path, overwrite: bool = False) -> Restore:
     """Load a backup into an empty database (supabase/schema.sql applied), then put the files
     back. `db_url` must be the database owner's login: the app's role can't reset ID counters.
 
@@ -205,7 +215,10 @@ def restore(zip_path: Path, db_url: str, artifacts_dir: Path, memory_dir: Path,
             if name.startswith(f"{TRACES_PREFIX}/"):
                 result.traces_skipped = True           # see the module text
                 continue
-            _restore_file(zf, name, digest, artifacts_dir, memory_dir, overwrite, result)
+            if name.startswith(f"{MEMORY_PREFIX}/"):
+                result.memory_skipped = True
+                continue
+            _restore_file(zf, name, digest, artifacts_dir, overwrite, result)
     return result
 
 
@@ -278,9 +291,9 @@ def _reset_identities(conn: psycopg.Connection, tables: set[str]) -> None:
 
 
 def _restore_file(zf: zipfile.ZipFile, name: str, digest: str, artifacts_dir: Path,
-                  memory_dir: Path, overwrite: bool, result: Restore) -> None:
+                  overwrite: bool, result: Restore) -> None:
     prefix, *parts = PurePosixPath(name).parts
-    base = {"artifacts": artifacts_dir, "memory": memory_dir}.get(prefix)
+    base = artifacts_dir if prefix == "artifacts" else None
     if base is None or not parts or ".." in parts:
         raise RuntimeError(f"Unexpected file in the backup: {name}")
     target = base.joinpath(*parts)

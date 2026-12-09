@@ -49,8 +49,7 @@ def client(tmp_path, monkeypatch):
                      "(1, 54.20, '2026-05-10', 'Home Depot', 'repairs', 'gmail-e1', true), "
                      "(null, 89.99, '2026-06-01', 'Costco', 'supplies', %s, true)", (costco_id,))
     for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
-                 "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                 "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+                 "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     store = SecretStore(tmp_path / "rental.env")

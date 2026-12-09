@@ -7,10 +7,16 @@
   <link rel="stylesheet" href="/static/style.css">
   {# Not deferred: it applies the saved sidebar state before the page paints. #}
   <script src="/static/sidebar.js"></script>
+  <script src="/static/autosubmit.js" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body>
   {% macro icon(d, cls="icon") %}<svg class="{{ cls }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d }}"/></svg>{% endmacro %}
+  {% set member, role = request.state.member, request.state.role %}
+  {# Members for the account's owners; the platform's own pages for the admin only. #}
+  {% set agent_pages = [("/memory", "Memory", "memory.html")]
+     + ([("/members", "Members", "members.html")] if role == "owner" else [])
+     + ([("/prompts", "Prompts", "prompts.html"), ("/settings", "Settings", "settings.html")] if member.is_admin else []) %}
   {# The sidebar's buttons: each group opens to show its pages. (title, icon path, pages) #}
   {% set groups = [
     ("Overview", "M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z",
@@ -20,7 +26,7 @@
     ("Leases", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6",
       [("/leases", "Leases", "leases.html"), ("/renewal", "Renewal", "renewal.html"), ("/research", "Rent research", "research.html")]),
     ("Agent", "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3M13 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
-      [("/memory", "Memory", "memory.html"), ("/prompts", "Prompts", "prompts.html"), ("/settings", "Settings", "settings.html")]),
+      agent_pages),
   ] %}
   {% set new_chat = "M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1l1-4z" %}
   <div class="app">
@@ -63,8 +69,18 @@
       {% if memory_rules is defined %}
       <p class="side-note label">Memory: {{ memory_rules }} rule{{ "" if memory_rules == 1 else "s" }} · <a href="/memory">edit</a></p>
       {% endif %}
+      {% if member.accounts | length > 1 %}
+      <form method="post" action="/account" class="side-note label side-account">
+        <select name="account_id" data-autosubmit aria-label="Account">
+          {% for id, (name, _) in member.accounts.items() %}<option value="{{ id }}" {% if id == request.state.account_id %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+        <noscript><button type="submit">Open</button></noscript>
+      </form>
+      {% else %}
+      <p class="side-note label">{{ member.accounts[request.state.account_id][0] }} · {{ role }}</p>
+      {% endif %}
       {# Cloudflare Access serves this path on the tunnel hostname and ends its sign-in. #}
-      <a class="side-row" href="/cdn-cgi/access/logout" title="Signed in as {{ request.state.user }}">{{ icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4l-4 4M19 12H9") }}<span class="label">Sign out</span></a>
+      <a class="side-row" href="/cdn-cgi/access/logout" title="Signed in as {{ member.email }} ({{ role }})">{{ icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4l-4 4M19 12H9") }}<span class="label">Sign out</span></a>
     </aside>
     <div class="backdrop" id="backdrop"></div>
   {% block main %}

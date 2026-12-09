@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from rental_agent import attention, backup
+from tests import access
 
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -37,9 +38,10 @@ def snapshot() -> dict[str, list]:
 
 @pytest.fixture
 def seeded(tmp_path):
-    admin(f"truncate {TABLES} restart identity cascade",
-          "insert into accounts (name) values ('Test')",   # account 1, the session's default
-          "insert into properties (address, city, zip) values ('12 Oak St', 'Plano', '75024')",
+    admin(f"truncate {TABLES} restart identity cascade")
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        access.seed_owner(conn)                    # account 1, the session's default
+    admin("insert into properties (address, city, zip) values ('12 Oak St', 'Plano', '75024')",
           "insert into tenants (full_name) values ('Ann Lee'), ('Bo, \"Jr\" Lee')",
           "insert into leases (property_id, start_date, end_date, monthly_rent) "
           "values (1, '2026-01-01', '2026-12-31', 2500)",
@@ -54,32 +56,51 @@ def seeded(tmp_path):
           "values ('imports/lease.pdf', 'lease', 'Lease', E'line one\\nline, \"two\"')",
           # A gap in the IDs: the restore must keep id 2 gone and continue after 3.
           "insert into chats (title, model) values ('one', 'm'), ('two', 'm'), ('three', 'm')",
-          "delete from chats where id = 2")
-    artifacts, memory = tmp_path / "artifacts", tmp_path / "memory"
+          "delete from chats where id = 2",
+          "update accounts set memory = '- my rule' where id = 1",
+          # Another account, with its own member and property: never in account 1's backup.
+          "insert into accounts (id, name) values (2, 'Other')",
+          "select setval(pg_get_serial_sequence('accounts', 'id'), 2)",
+          "insert into users (email) values ('other@example.com')",
+          "insert into memberships (account_id, user_id, role) "
+          "select 2, id, 'owner' from users where email = 'other@example.com'",
+          "insert into properties (account_id, address, city, zip) "
+          "values (2, '9 Elm St', 'Plano', '75024')")
+    artifacts = tmp_path / "artifacts"
     (artifacts / "2027").mkdir(parents=True)
     (artifacts / "2027/lease.pdf").write_bytes(b"%PDF signed")
-    memory.mkdir()
-    (memory / "memory.md").write_text("- my rule\n")
-    return artifacts, memory
+    return artifacts
+
+
+def drop_other_account():
+    admin("delete from properties where account_id = 2",
+          "delete from memberships where account_id = 2",
+          "delete from users where email = 'other@example.com'",
+          "delete from accounts where id = 2")
 
 
 def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
-    artifacts, memory = seeded
-    made = backup.create(DB, artifacts, memory, TODAY)
-    before = snapshot()
+    artifacts = seeded
+    made = backup.create(DB, artifacts, TODAY)
     assert made.path == artifacts / "backups/rental-backup-2026-11-18.zip"
-    assert (made.tables, made.files) == (25, 2)
+    assert (made.tables, made.files) == (25, 1)
+    tables = backup.verify(made.path)["tables"]
+    assert {t: tables[t]["rows"] for t in ("accounts", "users", "memberships", "properties")} \
+        == {"accounts": 1, "users": 1, "memberships": 1, "properties": 1}
     with zipfile.ZipFile(made.path) as zf:
         assert not [n for n in zf.namelist() if "backups/" in n]    # never backs up itself
+        assert b"Other" not in zf.read("db/accounts.csv")
+        assert b"other@example.com" not in zf.read("db/users.csv")
 
+    drop_other_account()
+    before = snapshot()
     admin(f"truncate {TABLES} restart identity cascade")
-    new_artifacts, new_memory = tmp_path / "new/artifacts", tmp_path / "new/memory"
-    result = backup.restore(made.path, ADMIN, new_artifacts, new_memory)
+    new_artifacts = tmp_path / "new/artifacts"
+    result = backup.restore(made.path, ADMIN, new_artifacts)
 
     assert snapshot() == before
-    assert (result.tables, result.written) == (25, 2)
+    assert (result.tables, result.written) == (25, 1)
     assert (new_artifacts / "2027/lease.pdf").read_bytes() == b"%PDF signed"
-    assert (new_memory / "memory.md").read_text() == "- my rule\n"
     # ID counters continue after the restored rows, as the app's own role.
     with psycopg.connect(DB) as conn:
         assert conn.execute("insert into chats (title, model) values ('four', 'm') returning id"
@@ -88,35 +109,34 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
                             ).fetchone()[0] == 3
 
 
-def test_restore_leaves_the_traces_of_an_older_backup_in_the_zip(seeded, tmp_path):
-    artifacts, memory = seeded
-    made = backup.create(DB, artifacts, memory, TODAY)
-    assert made.files == 2
-    # As a backup made before the switch to Langfuse: it also holds Phoenix's trace store.
+def test_restore_leaves_traces_and_memory_of_an_older_backup_in_the_zip(seeded, tmp_path):
+    made = backup.create(DB, seeded, TODAY)
+    # As a backup made before Langfuse and accounts: it also holds Phoenix's trace store and
+    # memory/memory.md.
     manifest = backup.verify(made.path)
-    manifest["files"]["traces/phoenix.db"] = hashlib.sha256(b"spans").hexdigest()
     with zipfile.ZipFile(made.path, "a") as zf:
-        zf.writestr("traces/phoenix.db", b"spans")
+        for name, data in (("traces/phoenix.db", b"spans"), ("memory/memory.md", b"- rule")):
+            manifest["files"][name] = hashlib.sha256(data).hexdigest()
+            zf.writestr(name, data)
         zf.writestr("manifest.json", json.dumps(manifest))
 
+    drop_other_account()
     admin(f"truncate {TABLES} restart identity cascade")
-    result = backup.restore(made.path, ADMIN, tmp_path / "new/a", tmp_path / "new/m")
-    assert result.traces_skipped and result.written == 2
+    result = backup.restore(made.path, ADMIN, tmp_path / "new/a")
+    assert result.traces_skipped and result.memory_skipped and result.written == 1
 
 
 def test_same_day_backup_replaces_the_file_and_leaves_no_partial(seeded):
-    artifacts, memory = seeded
-    backup.create(DB, artifacts, memory, TODAY)
-    backup.create(DB, artifacts, memory, TODAY)
-    assert [p.name for p in (artifacts / "backups").iterdir()] == ["rental-backup-2026-11-18.zip"]
+    backup.create(DB, seeded, TODAY)
+    backup.create(DB, seeded, TODAY)
+    assert [p.name for p in (seeded / "backups").iterdir()] == ["rental-backup-2026-11-18.zip"]
 
 
 def test_restore_refuses_a_database_with_rows(seeded, tmp_path):
-    artifacts, memory = seeded
-    made = backup.create(DB, artifacts, memory, TODAY)
+    made = backup.create(DB, seeded, TODAY)
     before = snapshot()
     with pytest.raises(RuntimeError, match="already has rows"):
-        backup.restore(made.path, ADMIN, tmp_path / "a", tmp_path / "m")
+        backup.restore(made.path, ADMIN, tmp_path / "a")
     assert snapshot() == before
     assert not (tmp_path / "a").exists()
 

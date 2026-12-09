@@ -30,8 +30,7 @@ JPEG = b"\xff\xd8\xff\xe0 fake receipt"
 def client(tmp_path, monkeypatch):
     for k, v in {"RENTAL_SCHEDULER": "off",
                  "RENTAL_ARTIFACTS_DIR": str(tmp_path / "artifacts"),
-                 "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                 "RENTAL_MEMORY_FILE": str(tmp_path / "memory" / "memory.md")}.items():
+                 "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     with psycopg.connect(ADMIN, autocommit=True) as conn:
@@ -102,7 +101,7 @@ def test_receipt_to_saved_expense(client, tmp_path):
         msg_id, receipt = conn.execute(
             "select id, proposals->0->'data'->>'receipt' from chat_messages where role = 'assistant'").fetchone()
         assert conn.execute("select sdk_session_id from chats").fetchone()[0] == "sess-1"
-    assert (tmp_path / "artifacts" / receipt).read_bytes() == JPEG
+    assert (tmp_path / "artifacts" / "account-1" / receipt).read_bytes() == JPEG
 
     base = f"/c/{chat_id}/m/{msg_id}/p"
     form = {"action": "confirm", "date": "2026-11-12", "amount": "60.00", "vendor": "Home Depot",
@@ -117,7 +116,9 @@ def test_receipt_to_saved_expense(client, tmp_path):
 
     client.post(f"{base}/m1", data={"action": "confirm", "rule": "Costco receipts are personal"},
                 headers=ORIGIN)
-    assert "- Costco receipts are personal" in (tmp_path / "memory" / "memory.md").read_text()
+    with psycopg.connect(ADMIN) as conn:
+        saved = conn.execute("select memory from accounts where id = 1").fetchone()[0]
+    assert "- Costco receipts are personal" in saved
 
     page = client.post(f"{base}/j1", data={"action": "confirm"}, headers=ORIGIN).text
     assert "Started run #1." in page and 'href="/runs/1"' in page

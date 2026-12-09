@@ -10,10 +10,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rental_agent import envfile
+from rental_agent import db, envfile
 
 # Secret names shared by the environment and the web app's secrets store.
 CLAUDE_SECRET_NAMES = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+
+# The account the env file's Gmail connection (GMAIL_TOKEN) belongs to: the one the original
+# owner's data moved into. Until each account connects its own mailbox, no other account syncs.
+GMAIL_ACCOUNT = 1
 
 # Model id -> the name shown in the chat's model menu.
 MODELS = {
@@ -36,18 +40,41 @@ def _path(name: str, default: str) -> Path:
     return Path(os.environ.get(name, default)).expanduser().resolve()
 
 
+def account_folder(account_id: int) -> str:
+    """Each account's files are in a folder of its own under artifacts/, reference/ and data/.
+    Not just the number: artifacts/ also holds year folders such as 2026."""
+    return f"account-{account_id}"
+
+
+def _account_path(name: str, default: str) -> Path:
+    try:
+        account_id = db.current_account.get()
+    except LookupError:
+        raise RuntimeError("No account chosen for this folder") from None
+    return _path(name, default) / account_folder(account_id)
+
+
 def data_dir() -> Path:
     """Local app state: the chat's SDK session files. Safe to lose. In Docker this is
     ~/.config/rental-agent/data on the Mac, not a Docker volume."""
-    return _path("RENTAL_DATA_DIR", "./data")
+    return _account_path("RENTAL_DATA_DIR", "./data")
 
 
-def artifacts_dir() -> Path:
+def artifacts_root() -> Path:
+    """artifacts/ itself, with every account's folder in it."""
     return _path("RENTAL_ARTIFACTS_DIR", "./artifacts")
 
 
-def reference_dir() -> Path:
+def artifacts_dir() -> Path:
+    return _account_path("RENTAL_ARTIFACTS_DIR", "./artifacts")
+
+
+def reference_root() -> Path:
     return _path("RENTAL_REFERENCE_DIR", "./reference")
+
+
+def reference_dir() -> Path:
+    return _account_path("RENTAL_REFERENCE_DIR", "./reference")
 
 
 def gmail_client_secrets_path() -> Path:
@@ -89,21 +116,28 @@ class Settings:
     gmail_token: str | None = None                             # authorized-user JSON
 
 
+def database_url(secrets: Mapping[str, str] | None = None) -> str:
+    # The environment wins, so a command run with its own RENTAL_DB_URL (a test database,
+    # say) never reaches the database named in the env file.
+    db_url = os.environ.get("RENTAL_DB_URL") or (secrets or {}).get("RENTAL_DB_URL")
+    if not db_url:
+        raise RuntimeError("RENTAL_DB_URL is not set (environment variable or web Settings page)")
+    return db_url
+
+
 def load_settings(secrets: Mapping[str, str] | None = None) -> Settings:
+    """The settings for the current account (db.current_account)."""
     secrets = secrets or {}
 
     def value(name: str) -> str | None:
-        # The environment wins, so a command run with its own RENTAL_DB_URL (a test
-        # database, say) never reaches the database named in the env file.
         return os.environ.get(name) or secrets.get(name) or None
 
-    db_url = value("RENTAL_DB_URL")
-    if not db_url:
-        raise RuntimeError("RENTAL_DB_URL is not set (environment variable or web Settings page)")
-
-    gmail_token = secrets.get("GMAIL_TOKEN")
-    if gmail_token is None and gmail_token_path().exists():
-        gmail_token = gmail_token_path().read_text()
+    db_url = database_url(secrets)
+    gmail_token = None
+    if db.current_account.get(None) == GMAIL_ACCOUNT:
+        gmail_token = secrets.get("GMAIL_TOKEN")
+        if gmail_token is None and gmail_token_path().exists():
+            gmail_token = gmail_token_path().read_text()
 
     return Settings(
         model=load_default_models().jobs,

@@ -134,13 +134,14 @@ def agent_options(
 ) -> ClaudeAgentOptions:
     """A main agent that hands the web work to one researcher subagent and replies in
     `schema`. `system` and `researcher` name prompts; tax-protest passes its own."""
+    rules = memory.prompt_section(settings.db_url)
     return ClaudeAgentOptions(
         model=settings.model,
-        system_prompt=prompts.get(system) + memory.prompt_section(),
+        system_prompt=prompts.get(system) + rules,
         agents={
             researcher: AgentDefinition(
                 description=prompts.get(f"{researcher}-description").strip(),
-                prompt=prompts.get(researcher) + memory.prompt_section(),
+                prompt=prompts.get(researcher) + rules,
                 tools=["WebSearch", "WebFetch"],
                 model="inherit",
                 maxTurns=25,

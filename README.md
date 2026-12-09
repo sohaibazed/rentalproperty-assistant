@@ -12,6 +12,10 @@ pull rent and expense emails from Gmail, recommend next year's rent from compara
 fill in the yearly lease extension as a PDF, and build the year-end Schedule E summary. Nothing
 is written to your records until you confirm it.
 
+People sign in through Cloudflare Access. Each landlord's data is a separate account, kept apart
+by Postgres row-level security, and each account's owners decide who else sees it and whether
+they can change anything.
+
 Use it if you own one or a few rental properties, usually through a single-member LLC, and want
 to replace spreadsheets and scattered email with one place that tracks rent, expenses, tenants
 and lease terms, reminds you of renewal deadlines, and hands your CPA clean year-end numbers. It

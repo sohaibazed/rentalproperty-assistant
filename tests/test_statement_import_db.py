@@ -64,8 +64,7 @@ def test_tool_marks_existing_then_card_saves_ticked_rows(seeded, tmp_path, monke
     assert rows[1]["existing"] == "same amount already recorded on Oct 3"
 
     for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
-                 "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                 "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+                 "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     store = SecretStore(tmp_path / "rental.env")

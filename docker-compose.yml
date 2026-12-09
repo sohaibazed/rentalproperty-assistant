@@ -37,10 +37,9 @@ services:
       - ./artifacts:/app/artifacts     # reports, leases, receipts (shared with your Mac)
       - ./reference:/app/reference:ro
       - ./config:/app/config:ro        # email_sources.toml, models.toml
-      - ./memory:/app/memory           # memory.md: your standing rules (editable on the Memory page)
       - ./prompts:/app/prompts         # agent-prompts.md (editable on the Prompts page)
     # The app runs as a non-root user that can't modify its own code (root-owned) and only
-    # writes to the env file's folder, artifacts/, memory/ and prompts/.
+    # writes to the env file's folder, artifacts/ and prompts/.
     tmpfs:
       - /tmp
       - /home/agent

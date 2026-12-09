@@ -2,10 +2,14 @@
 # Secrets come from ~/.config/rental-agent/rental.env (make init-env) or the environment.
 
 PY := uv run python -m rental_agent
+# The account the job and data targets work in (its id in the accounts table). 1 is the
+# account the single-owner data moved into; pass ACCOUNT=2 and so on for the others.
+ACCOUNT ?= 1
+IN_ACCOUNT := --account $(ACCOUNT)
 
 .PHONY: setup test lint gmail-auth sync-email sync-email-dry tax-report generate-lease research-rent \
         tax-protest reference-sql import-document backup restore-backup \
-        init-env env-file tls-cert up down logs
+        create-account add-member move-to-accounts init-env env-file tls-cert up down logs
 
 setup:  ## Create .venv and install dependencies
 	uv sync
@@ -20,37 +24,49 @@ gmail-auth:  ## One-time browser consent for read-only Gmail access
 	$(PY) gmail-auth
 
 sync-email:  ## Import rent/expense emails since the last successful run
-	$(PY) sync-email
+	$(PY) sync-email $(IN_ACCOUNT)
 
 sync-email-dry:  ## Show what sync-email would import, without writing anything
-	$(PY) sync-email --dry-run
+	$(PY) sync-email $(IN_ACCOUNT) --dry-run
 
 tax-report:  ## Year-end Schedule E summary; override with YEAR=2026
-	$(PY) tax-report $(if $(YEAR),--year $(YEAR))
+	$(PY) tax-report $(IN_ACCOUNT) $(if $(YEAR),--year $(YEAR))
 
 generate-lease:  ## Yearly lease extension: make generate-lease PROPERTY=1 RENT=2600 [DRY=1]
-	$(PY) generate-lease --property-id $(PROPERTY) $(if $(RENT),--rent $(RENT)) $(if $(DRY),--dry-run)
+	$(PY) generate-lease $(IN_ACCOUNT) --property-id $(PROPERTY) $(if $(RENT),--rent $(RENT)) $(if $(DRY),--dry-run)
 
 research-rent:  ## Rent recommendation from comps: make research-rent PROPERTY=1 [YEAR=2027] [DRY=1]
-	$(PY) research-rent --property-id $(PROPERTY) $(if $(YEAR),--year $(YEAR)) $(if $(DRY),--dry-run)
+	$(PY) research-rent $(IN_ACCOUNT) --property-id $(PROPERTY) $(if $(YEAR),--year $(YEAR)) $(if $(DRY),--dry-run)
 
 tax-protest:  ## Collin County protest evidence, forms and dates: make tax-protest PROPERTY=1 [YEAR=2027] [CAD_ID=123456] [HEARING=2027-06-10]
-	$(PY) tax-protest --property-id $(PROPERTY) $(if $(YEAR),--year $(YEAR)) $(if $(CAD_ID),--cad-id $(CAD_ID)) $(if $(HEARING),--hearing-date $(HEARING))
+	$(PY) tax-protest $(IN_ACCOUNT) --property-id $(PROPERTY) $(if $(YEAR),--year $(YEAR)) $(if $(CAD_ID),--cad-id $(CAD_ID)) $(if $(HEARING),--hearing-date $(HEARING))
 
-reference-sql:  ## Build reference/supabase-documents.sql from your lease and LLC documents
-	uv run python scripts/build_reference_sql.py
+reference-sql:  ## Build reference/account-<id>/supabase-documents.sql from an account's lease and LLC documents
+	uv run python scripts/build_reference_sql.py $(ACCOUNT)
 
-import-document:  ## Preview a document import; APPLY=1 saves. FILE= and DATA= under artifacts/imports/
-	@test -n "$(FILE)" -a -n "$(DATA)" || { echo "Usage: make import-document FILE=artifacts/imports/x.pdf DATA=artifacts/imports/x.json [APPLY=1]"; exit 1; }
-	docker exec rental-agent python -m rental_agent import-document "/app/$(FILE)" --data "/app/$(DATA)" $(if $(APPLY),--apply)
+import-document:  ## Preview a document import; APPLY=1 saves. FILE= and DATA= under artifacts/account-<id>/imports/
+	@test -n "$(FILE)" -a -n "$(DATA)" || { echo "Usage: make import-document FILE=artifacts/account-1/imports/x.pdf DATA=artifacts/account-1/imports/x.json [APPLY=1] [ACCOUNT=1]"; exit 1; }
+	docker exec rental-agent python -m rental_agent import-document $(IN_ACCOUNT) "/app/$(FILE)" --data "/app/$(DATA)" $(if $(APPLY),--apply)
 
-backup:  ## Back up the database, artifacts/ and memory/ now (the scheduler does this daily)
-	docker exec rental-agent python -m rental_agent backup
+backup:  ## Back up one account's data and artifacts/ now (the scheduler does this daily)
+	docker exec rental-agent python -m rental_agent backup $(IN_ACCOUNT)
 
 # RESTORE_DB_URL is read from your shell and passed by name, so it never shows in a command line.
-restore-backup:  ## Load a backup into an empty database: RESTORE_DB_URL=... make restore-backup FILE=artifacts/backups/x.zip [OVERWRITE=1]
-	@test -n "$(FILE)" -a -n "$$RESTORE_DB_URL" || { echo "Usage: RESTORE_DB_URL=<owner connection string> make restore-backup FILE=artifacts/backups/rental-backup-YYYY-MM-DD.zip [OVERWRITE=1]"; exit 1; }
-	docker exec -e RESTORE_DB_URL rental-agent python -m rental_agent restore-backup "/app/$(FILE)" $(if $(OVERWRITE),--overwrite)
+restore-backup:  ## Load a backup into an empty database: RESTORE_DB_URL=... make restore-backup FILE=artifacts/account-1/backups/x.zip [OVERWRITE=1]
+	@test -n "$(FILE)" -a -n "$$RESTORE_DB_URL" || { echo "Usage: RESTORE_DB_URL=<owner connection string> make restore-backup FILE=artifacts/account-1/backups/rental-backup-YYYY-MM-DD.zip [OVERWRITE=1] [ACCOUNT=1]"; exit 1; }
+	docker exec -e RESTORE_DB_URL rental-agent python -m rental_agent restore-backup $(IN_ACCOUNT) "/app/$(FILE)" $(if $(OVERWRITE),--overwrite)
+
+# --- Accounts --------------------------------------------------------------------------------
+create-account:  ## Add an account and its owner: make create-account NAME="Smith rentals" OWNER=smith@example.com [ADMIN=1]
+	@test -n "$(NAME)" -a -n "$(OWNER)" || { echo 'Usage: make create-account NAME="Smith rentals" OWNER=smith@example.com [ADMIN=1]'; exit 1; }
+	$(PY) create-account --name "$(NAME)" --owner-email "$(OWNER)" $(if $(ADMIN),--admin)
+
+add-member:  ## Give an email a role in an account: make add-member EMAIL=you@example.com ROLE=owner [ACCOUNT=1] [ADMIN=1]
+	@test -n "$(EMAIL)" -a -n "$(ROLE)" || { echo "Usage: make add-member EMAIL=you@example.com ROLE=owner|editor|viewer [ACCOUNT=1] [ADMIN=1]"; exit 1; }
+	$(PY) add-member $(IN_ACCOUNT) --email "$(EMAIL)" --role "$(ROLE)" $(if $(ADMIN),--admin)
+
+move-to-accounts:  ## One time: move artifacts/, reference/ and memory/memory.md into account 1
+	$(PY) move-to-accounts $(IN_ACCOUNT)
 
 # --- Web UI in Docker ---------------------------------------------------------------------
 # Every secret and login is in one plain-text file on this Mac, outside the repo:

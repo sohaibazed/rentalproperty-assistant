@@ -51,7 +51,10 @@ A private web app that helps run a small rental-property LLC:
   district's own values for similar homes, recent sales and the saved rent research. It
   writes a report for you and, when the evidence supports a lower value, an evidence packet
   (PDF) to upload for the hearing.
-- **Memory**: `memory/memory.md` holds your standing rules for every chat and job.
+- **Memory**: each account's standing rules for every chat and job, on the Memory page.
+- **Accounts and members**: each landlord's data is a separate account, kept apart by the
+  database itself. An account's owners add people on its **Members** page as owner, editor
+  (changes everything but the members) or viewer (looks, changes nothing).
 
 It runs in Docker on your Mac, reached through a Cloudflare Tunnel with Cloudflare Access as
 the sign-in. Data lives in Supabase (Postgres),
@@ -107,7 +110,8 @@ every secret the app needs:
 | `CLOUDFLARE_TUNNEL_TOKEN`, `RENTAL_PUBLIC_URL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | The tunnel and Access settings. You copy them in (section 2.2). Required. |
 | `RENTAL_SECRET_KEY` | A random value that signs the app's session cookie (messages, Gmail sign-in). Generated for you. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional: the keys the app sends its traces with. You copy them in (section [Traces](#traces)). |
-| `RENTAL_DB_URL`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_CLIENT_CONFIG`, `GMAIL_TOKEN` | What you save later on the **Settings** page (sections 3 to 5). |
+| `RENTAL_DB_URL` | The database login. You add it by hand (section 3.5); the app needs it to know who signs in. |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_CLIENT_CONFIG`, `GMAIL_TOKEN` | What you save later on the **Settings** page (sections 4 and 5). Until Gmail connects per account, `GMAIL_TOKEN` is account 1's mailbox. |
 
 - **Plain text.** The file is not encrypted. Anyone who can read it has your database, your
   Claude key and your tunnel. It is readable by your Mac user only, and it is outside the
@@ -158,7 +162,8 @@ make up
 ```
 
 Open your hostname, for example `https://rental.example.com`, on your Mac or your phone.
-Cloudflare asks for your email and sends a code; after that you are in the app. From a
+Cloudflare asks for your email and sends a code. The first time, the app then answers
+"Can't check your access": it needs the database (section 3) to know who you are. From a
 browser that is not signed in to Access, check that you get Cloudflare's page, not the app.
 **Sign out** in the sidebar ends the Access sign-in.
 
@@ -166,10 +171,12 @@ Other commands: `make down` (stop), `make logs` (follow logs), and
 `docker logs rental-agent-cloudflared` for the tunnel (it shows as **Healthy** in the
 dashboard). Run `make up` again after pulling new code or editing the env file.
 
-**Who can sign in** is decided only in the Access application's policy. To let someone in,
-add their email there; to lock someone out, remove it. The app checks the signature, issuer,
-expiry and audience of the token on every request, so a token for another Access
-application, or one sent without going through Cloudflare, is refused.
+**Who can sign in** takes two locks. The Access application's policy decides who reaches the
+app at all; then the app lets in only an email that is a member of an account (section 3.6),
+and shows it only that account's data. To let someone in, add their email to the policy and
+to an account's Members page; to lock someone out, remove it from either. The app checks the
+signature, issuer, expiry and audience of the token on every request, so a token for another
+Access application, or one sent without going through Cloudflare, is refused.
 
 **Coming from the old email + password login?** Delete the `RENTAL_UI_USERNAME`,
 `RENTAL_UI_PASSWORD` and `COMPOSE_PROFILES` lines from the env file; nothing reads them now.
@@ -180,7 +187,8 @@ hop from the tunnel container. The first `make up` creates it in
 `~/.config/rental-agent/tls/`, next to the env file. It is valid for 825 days; to make a new
 one, delete the two files in that folder and run `make up`.
 
-The rest of the setup happens on the **Settings** page.
+The rest of the setup happens on the **Settings** page, which only the platform admin
+(section 3.6) can open.
 
 ## 3. Supabase (database)
 
@@ -226,11 +234,61 @@ alter role rental_agent with login password 'CHOOSE-A-STRONG-PASSWORD';
 Use the **Session pooler**, not the "Direct connection". The direct address only works over
 IPv6, which Docker on a Mac usually can't reach.
 
-### 3.5 Save it in the app
+### 3.5 Save it in the env file
 
-**Settings → Supabase database URL**: paste the URL, click **Save**, then **Test connection**.
+The app needs the database to check who is signing in, so this one goes in the env file by hand
+(the Settings page can change it later). Add this line to `~/.config/rental-agent/rental.env`,
+with the URL from step 3.4 in single quotes, then run `make up`:
 
-### 3.6 Good to know
+```text
+RENTAL_DB_URL='postgresql://rental_agent.abcdefghijklmnop:...@aws-0-us-east-1.pooler.supabase.com:5432/postgres'
+```
+
+### 3.6 Make yourself the owner
+
+Each landlord's data is an **account**. Create yours, with your email as Cloudflare Access signs
+you in (`make setup` first, if you haven't):
+
+```bash
+make create-account NAME="My rentals" OWNER=you@example.com ADMIN=1
+```
+
+`ADMIN=1` also makes you the **platform admin**: the only one who sees the Settings and Prompts
+pages, since their keys and instructions are shared by every account. The command prints the
+account's id (1 for the first). Reload the app: you are in.
+
+- **More people in your account:** on the **Members** page (owners only), add their email as
+  owner, editor or viewer, and add the email to the Access policy (section 2.2). Or run
+  `make add-member EMAIL=pat@example.com ROLE=viewer ACCOUNT=1`.
+- **Another landlord:** `make create-account NAME="Smith rentals" OWNER=smith@example.com`, then
+  add their email to the Access policy. They see an empty account and nothing of yours. Someone
+  in several accounts picks one at the bottom of the sidebar.
+- **Commands** that work on an account's data take `ACCOUNT=<id>` (default 1), for example
+  `make tax-report ACCOUNT=2`.
+
+### 3.7 Upgrading an install from before accounts
+
+Run these once, in this order, after pulling the code:
+
+1. Run [`supabase/schema.sql`](supabase/schema.sql) in the SQL Editor (section 3.2). Your
+   existing rows move into a new account 1, "My rentals".
+2. Make yourself its owner and the platform admin:
+
+   ```bash
+   make add-member EMAIL=you@example.com ROLE=owner ADMIN=1
+   ```
+
+3. Move your files into account 1's folders: `artifacts/` and `reference/` into
+   `artifacts/account-1/` and `reference/account-1/`, and `memory/memory.md` into the account's
+   memory. Nothing is overwritten, and running it again does nothing:
+
+   ```bash
+   make move-to-accounts
+   ```
+
+4. Run `make up`. Then delete the `memory/` folder; nothing reads it now.
+
+### 3.8 Good to know
 
 - **Pausing:** free Supabase projects pause after about a week without activity. The app pings
   the database once a day while it's running, so keep it running (Docker Desktop open), or
@@ -373,12 +431,13 @@ property or a second LLC.
 **From Claude Code:** in this folder, with the app running, ask Claude Code to import a
 document. It follows the same skill
 ([`agent-plugin/skills/import-document/SKILL.md`](agent-plugin/skills/import-document/SKILL.md)),
-previews the result with `make import-document FILE=... DATA=...`, and saves only after you
-confirm.
+previews the result with `make import-document FILE=... DATA=... ACCOUNT=1`, and saves only
+after you confirm.
 
-**Optional: load a folder of documents at once.** Put your documents in `reference/` (for
-example `reference/leases/` and `reference/llc/`), run `make reference-sql`, then paste the
-generated `reference/supabase-documents.sql` into the SQL Editor. This stores only the
+**Optional: load a folder of documents at once.** Put your documents in your account's
+folder, `reference/account-1/` (for example `reference/account-1/leases/` and
+`reference/account-1/llc/`), run `make reference-sql ACCOUNT=1`, then paste the generated
+`reference/account-1/supabase-documents.sql` into the SQL Editor. This stores only the
 documents' text for questions; it does not create LLC, property or lease records. For a
 scanned PDF with no text, put a transcription next to it as a `.md` file with the same name.
 `reference/tenant-screening/` is never included, and SSNs are redacted.
@@ -408,20 +467,19 @@ Restart with `make up` after changing code, templates or prompts.
 
 | What | Where |
 |---|---|
-| LLCs, properties, rent, expenses, leases, research, document text, chats, job runs | Supabase |
-| `memory/` (your rules) | Folder on your Mac |
-| `artifacts/` (reports, leases, tax files, receipts, chat uploads) | Folder on your Mac |
+| LLCs, properties, rent, expenses, leases, research, document text, chats, job runs, each account's memory | Supabase, every row tagged with its account |
+| Accounts, their members and roles | Supabase (`accounts`, `users`, `memberships`) |
+| `artifacts/account-<id>/` (reports, leases, tax files, receipts, chat uploads, backups) | Folder on your Mac, one per account |
 | A trace of every Claude call (see [Traces](#traces)) | Langfuse, a separate stack on your Mac with its own data folder |
-| `reference/` (your documents; read-only to the app) | Folder on your Mac |
+| `reference/account-<id>/` (your documents; read-only to the app) | Folder on your Mac, one per account |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
 | Every secret: database URL, Claude key, Gmail connection, Langfuse API keys, Cloudflare Tunnel token and Access settings | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
-| Who can sign in | The Cloudflare Access application's policy (section 2.2) |
-| Chat session files (safe to lose) | `~/.config/rental-agent/data/` on your Mac |
+| Who can sign in | The Cloudflare Access application's policy (section 2.2), and the account's Members page (section 3.6) |
+| Chat session files (safe to lose) | `~/.config/rental-agent/data/account-<id>/` on your Mac |
 | Docker volumes | None. Removing the containers or Docker's volumes loses nothing. |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
-`memory/`, `artifacts/`, `reference/` and `data/` are excluded from git and from the
-Docker image.
+`artifacts/`, `reference/` and `data/` are excluded from git and from the Docker image.
 
 ### Traces
 
@@ -477,15 +535,15 @@ project.
 
 ### Backup and restore
 
-Once a day, while the app is running, the scheduler writes
-`artifacts/backups/rental-backup-YYYY-MM-DD.zip`. Run one now with `make backup` or from the
-Jobs page. Each zip is a full copy and restores by itself:
+Once a day, while the app is running, the scheduler backs up each account to
+`artifacts/account-<id>/backups/rental-backup-YYYY-MM-DD.zip`. Run one now with
+`make backup ACCOUNT=1` or from the Jobs page. Each zip is a full copy of one account and
+restores by itself:
 
 | In the zip | What |
 |---|---|
-| `db/<table>.csv` | Every database table, all read at the same moment |
-| `artifacts/` | Reports, leases, receipts and chat uploads |
-| `memory/` | `memory.md` |
+| `db/<table>.csv` | The account's rows of every database table (its memory included), all read at the same moment. Of `accounts`, `users` and `memberships`, only the account and its members. |
+| `artifacts/` | The account's reports, leases, receipts and chat uploads |
 | `manifest.json` | Row counts and checksums, checked after each backup and before a restore |
 
 - **Kept:** the newest 30 backups, and the first backup of each of the last 12 months.
@@ -501,7 +559,7 @@ To restore, for example into a new Supabase project:
 
 1. Run [`supabase/schema.sql`](supabase/schema.sql) in the new project (section 3.2) and set
    the `rental_agent` password (section 3.3). Every table must be empty.
-2. Start the app (`make up`) and put the zip in `artifacts/backups/`.
+2. Start the app (`make up`) and put the zip in `artifacts/account-1/backups/`.
 3. Copy the **Session pooler** connection string for the `postgres` user (section 3.4, without
    changing the user). The restore needs the owner's login because the app's role can't reset
    ID counters. It is used for this one run and is not stored.
@@ -509,7 +567,7 @@ To restore, for example into a new Supabase project:
 
    ```bash
    read -r -s RESTORE_DB_URL && export RESTORE_DB_URL
-   make restore-backup FILE=artifacts/backups/rental-backup-YYYY-MM-DD.zip
+   make restore-backup FILE=artifacts/account-1/backups/rental-backup-YYYY-MM-DD.zip ACCOUNT=1
    unset RESTORE_DB_URL
    ```
 
@@ -517,8 +575,10 @@ The tables load in one transaction: if anything fails, the database stays empty.
 are already on disk with other content are kept and listed; add `OVERWRITE=1` to replace
 them. To get back a single file, open the zip in Finder instead.
 
-A backup made before the switch to Langfuse also holds `traces/phoenix.db`. The restore
-leaves that file in the zip.
+A restore needs an empty database, so it brings back one account into a new database; it
+can't put one account back next to others. A backup made before accounts also holds
+`memory/memory.md`, and one made before the switch to Langfuse holds `traces/phoenix.db`. The
+restore leaves both in the zip; paste the memory on the Memory page if you need it.
 
 ## 9. Troubleshooting
 
@@ -528,10 +588,14 @@ leaves that file in the zip.
 | `https://localhost:8080` doesn't answer | Expected: the app publishes no port. Open your tunnel hostname. |
 | "Not signed in. Open …" | The request didn't come through Cloudflare Access, or `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` don't match the Access application (section 2.2). Correct them in the env file, then run `make up`. |
 | Cloudflare refuses your email | Add it to the Access application's policy (section 2.2). |
+| "Can't check your access" | Put `RENTAL_DB_URL` in the env file (section 3.5), then run `make up`. |
+| "… isn't a member of any account" | An account's owner adds the email on the Members page, or run `make add-member EMAIL=… ROLE=… ACCOUNT=…` (section 3.6). |
+| "Only the platform admin can open this page" | Settings and Prompts are the admin's: `make add-member EMAIL=you@example.com ROLE=owner ADMIN=1`. |
+| "You can view this account but not change it" | You are a viewer; an owner can make you an editor on the Members page. |
 | "Can't reach the database" | Use the **Session pooler** URL with user `rental_agent.<project-ref>` (section 3.4), URL-encode special characters, and check the project isn't paused. |
 | "Tenant or user not found" | The username is missing its project ref: it must be `rental_agent.<project-ref>`, not just `rental_agent`. |
 | "permission denied", "relation ... does not exist" or "The database is missing a newer table or column" | Run [`supabase/schema.sql`](supabase/schema.sql) again (section 3.2), for example after pulling a newer version. |
-| "RENTAL_DB_URL is not set" | Save the database URL in Settings. |
+| "RENTAL_DB_URL is not set" | Put the database URL in the env file (section 3.5). |
 | Chat says "Claude sign-in failed" | Check the API key or token in Settings (section 4). A Claude Code token can expire; run `claude setup-token` again. |
 | An import card says "isn't in the database yet" | The lease names an LLC that hasn't been imported. Import the LLC's documents first, or ask the chat to leave the owner blank. |
 | Gmail: "redirect_uri_mismatch" | The OAuth client must be a **Web application** with the exact redirect URI from section 5.3. |

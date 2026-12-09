@@ -123,8 +123,7 @@ def test_only_collin_county(collin_property):
 @pytest.fixture
 def client(collin_property, tmp_path, monkeypatch):
     for name, value in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
-                        "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                        "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+                        "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(name, value)
     for name in ("RENTAL_SECRET_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)

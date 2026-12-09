@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from rental_agent import chat, memory
+from rental_agent import chat
 from rental_agent.categories import SCHEDULE_E_CATEGORIES as CATS
 from rental_agent.config import Settings
 from rental_agent.web.app import render_markdown
@@ -65,16 +65,6 @@ def test_propose_job_and_memory_only_record_cards(tmp_path):
     asyncio.run(tools["propose_memory"].handler({"rule": "  Always   use Opus  "}))
     assert [(p["kind"], p["status"]) for p in proposals] == [("job", "pending"), ("memory", "pending")]
     assert proposals[1]["data"]["rule"] == "Always use Opus"
-
-
-def test_memory_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("RENTAL_MEMORY_FILE", str(tmp_path / "m" / "memory.md"))
-    assert "# Memory" in memory.read()                    # starter created
-    memory.append_rule("Receipts from Costco are personal unless I say otherwise.")
-    assert "- Receipts from Costco are personal" in memory.read()
-    assert "Owner's standing instructions" in memory.prompt_section()
-    memory.write("")
-    assert memory.prompt_section() == ""
 
 
 def test_markdown_is_escaped_and_links_are_safe():

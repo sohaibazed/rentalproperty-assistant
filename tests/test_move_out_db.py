@@ -48,8 +48,7 @@ def leased():
 @pytest.fixture
 def client(leased, tmp_path, monkeypatch):
     for name, value in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
-                        "RENTAL_DATA_DIR": str(tmp_path / "data"),
-                        "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
+                        "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
     store = SecretStore(tmp_path / "rental.env")
@@ -95,7 +94,7 @@ def test_page_runs_from_the_move_out_to_the_sent_letter(client, tmp_path):
 
     page = post(client, "/leases/1/move-out/letter")
     letter = f"{MOVED.year}/move-out/deposit-letter_lease-1_{MOVED}.pdf"
-    assert f'href="/files/{letter}"' in page and (tmp_path / letter).is_file()
+    assert f'href="/files/{letter}"' in page and (tmp_path / "account-1" / letter).is_file()
     assert client.get(f"/files/{letter}").status_code == 200
 
     # A change after the letter was written makes it stale.

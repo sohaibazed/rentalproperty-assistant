@@ -24,8 +24,8 @@ COPY agent-plugin ./agent-plugin
 RUN uv sync --frozen --no-dev
 
 RUN useradd --create-home --uid 1000 agent \
- && mkdir -p /app/artifacts /app/reference /app/memory \
- && chown agent /app/artifacts /app/memory
+ && mkdir -p /app/artifacts /app/reference \
+ && chown agent /app/artifacts
 USER agent
 
 ENV PATH=/app/.venv/bin:$PATH \
@@ -34,7 +34,6 @@ ENV PATH=/app/.venv/bin:$PATH \
     RENTAL_REFERENCE_DIR=/app/reference \
     RENTAL_EMAIL_SOURCES=/app/config/email_sources.toml \
     RENTAL_MODELS_FILE=/app/config/models.toml \
-    RENTAL_MEMORY_FILE=/app/memory/memory.md \
     RENTAL_ENV_FILE=/config/rental-agent/rental.env
 
 EXPOSE 8080

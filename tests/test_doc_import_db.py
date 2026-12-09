@@ -91,7 +91,7 @@ def test_signed_extension_replaces_the_unsigned_one(tmp_path):
 
 def test_year_end_document_records_each_expense_once(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path))
-    src = tmp_path / "chat-uploads" / "1" / "1098.md"
+    src = tmp_path / "account-1" / "chat-uploads" / "1" / "1098.md"
     src.parent.mkdir(parents=True)
     src.write_text("Form 1098 text")
     with psycopg.connect(ADMIN, autocommit=True) as conn:
@@ -155,11 +155,12 @@ def test_cli_preview_changes_nothing_and_apply_saves(tmp_path, monkeypatch, caps
     src, facts = tmp_path / "lease.md", tmp_path / "lease.json"
     src.write_text("lease text")
     facts.write_text(json.dumps(LEASE))
-    assert cli.main(["import-document", str(src), "--data", str(facts)]) == 0
+    assert cli.main(["import-document", "--account", "1", str(src), "--data", str(facts)]) == 0
     assert "Preview (nothing saved" in capsys.readouterr().out
     with psycopg.connect(DB) as conn:
         assert _counts(conn)["leases"] == 0
-    assert cli.main(["import-document", str(src), "--data", str(facts), "--apply"]) == 0
+    assert cli.main(["import-document", "--account", "1", str(src), "--data", str(facts),
+                     "--apply"]) == 0
     with psycopg.connect(DB) as conn:
         assert _counts(conn)["leases"] == 1
         content = conn.execute("select content from reference_documents").fetchone()[0]

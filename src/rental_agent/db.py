@@ -25,13 +25,105 @@ class Property:
         return f"{self.address} {self.unit}".strip() if self.unit else self.address
 
 
-def connect(db_url: str, account_id: int = 1) -> psycopg.Connection:
-    """Open the database as one account: row-level security (supabase/schema.sql) shows only
-    its rows, and new rows belong to it. Account 1 until the app can choose an account."""
+# The account this request, job, chat turn or CLI command works for. The web app sets it per
+# request, JobManager and ChatManager per run, the CLI from --account. It has no default: code
+# that runs without an account must not touch account data.
+current_account: ContextVar[int] = ContextVar("current_account")
+
+# The session's account in SQL, as the row-level security policies read it.
+CURRENT_ACCOUNT = "nullif(current_setting('app.account_id', true), '')::bigint"
+
+
+def connect(db_url: str) -> psycopg.Connection:
+    """Open the database as the current account: row-level security (supabase/schema.sql)
+    shows only its rows, and new rows belong to it."""
+    try:
+        account_id = current_account.get()
+    except LookupError:
+        raise RuntimeError("No account chosen for this database connection") from None
     conn = psycopg.connect(db_url)
     conn.execute("select set_config('app.account_id', %s, false)", (str(account_id),))
     conn.commit()    # a later rollback would otherwise undo the setting
     return conn
+
+
+def connect_platform(db_url: str) -> psycopg.Connection:
+    """Open the database with no account: only accounts, users and memberships are readable.
+    For the sign-in check, the scheduler's list of accounts and create-account."""
+    return psycopg.connect(db_url)
+
+
+# --- Accounts, users and memberships ---------------------------------------------------------
+
+ROLES = ("owner", "editor", "viewer")
+
+
+@dataclass(frozen=True)
+class Member:
+    """A signed-in user and the accounts they belong to."""
+    user_id: int
+    email: str
+    is_admin: bool                   # the platform owner: Settings and Prompts pages
+    accounts: dict[int, tuple[str, str]]   # account id -> (account name, role)
+
+
+def member(conn: psycopg.Connection, email: str) -> Member | None:
+    """The user with this email and their memberships, or None if there's no such user."""
+    rows = conn.execute("""select u.id, u.is_admin, m.account_id, a.name, m.role
+                           from users u
+                           left join memberships m on m.user_id = u.id
+                           left join accounts a on a.id = m.account_id
+                           where u.email = %s order by m.account_id""", (email,)).fetchall()
+    if not rows:
+        return None
+    return Member(rows[0][0], email, rows[0][1],
+                  {account: (name, role) for _, _, account, name, role in rows if account})
+
+
+def account_ids(conn: psycopg.Connection) -> list[int]:
+    return [r[0] for r in conn.execute("select id from accounts order by id")]
+
+
+def create_account(conn: psycopg.Connection, name: str) -> int:
+    return conn.execute("insert into accounts (name) values (%s) returning id",
+                        (name.strip(),)).fetchone()[0]
+
+
+def members(conn: psycopg.Connection) -> list[dict]:
+    """The current account's members."""
+    return _dicts(conn, f"""select u.id as user_id, u.email, m.role, m.created_at
+                            from memberships m join users u on u.id = m.user_id
+                            where m.account_id = {CURRENT_ACCOUNT} order by u.email""")
+
+
+def set_member(conn: psycopg.Connection, email: str, role: str) -> None:
+    """Add a member to the current account, or change their role. Creates the user if new."""
+    if role not in ROLES:
+        raise ValueError(f"Unknown role {role!r}")
+    conn.execute("insert into users (email) values (%s) on conflict (email) do nothing",
+                 (email,))
+    conn.execute(f"""insert into memberships (account_id, user_id, role)
+                     select {CURRENT_ACCOUNT}, id, %s from users where email = %s
+                     on conflict (account_id, user_id) do update set role = excluded.role""",
+                 (role, email))
+
+
+def make_admin(conn: psycopg.Connection, email: str) -> None:
+    conn.execute("update users set is_admin = true where email = %s", (email,))
+
+
+def remove_member(conn: psycopg.Connection, user_id: int) -> None:
+    conn.execute(f"delete from memberships where account_id = {CURRENT_ACCOUNT} and user_id = %s",
+                 (user_id,))
+
+
+def account_memory(conn: psycopg.Connection) -> str | None:
+    row = conn.execute(f"select memory from accounts where id = {CURRENT_ACCOUNT}").fetchone()
+    return row[0] if row else None
+
+
+def set_account_memory(conn: psycopg.Connection, text: str) -> None:
+    conn.execute(f"update accounts set memory = %s where id = {CURRENT_ACCOUNT}", (text,))
 
 
 def load_properties(conn: psycopg.Connection) -> list[Property]:

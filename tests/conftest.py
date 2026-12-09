@@ -5,6 +5,7 @@ import os
 import psycopg
 import pytest
 
+from rental_agent import db
 from rental_agent.web import auth
 from tests import access
 
@@ -27,12 +28,21 @@ def cloudflare_access(monkeypatch):
     monkeypatch.setattr(auth, "PyJWKClient", access.FakeKeys)
 
 
+@pytest.fixture(autouse=True)
+def current_account():
+    """Tests work in account 1, as the web app does for a request or a job for its run."""
+    token = db.current_account.set(1)
+    yield
+    db.current_account.reset(token)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def test_database_account():
-    """Give the test database an account 1 and make it every session's default account.
+    """Give the test database an account 1, owned by access.OWNER (also the platform admin),
+    and make it the default account of the tests' own SQL connections.
 
-    Rows belong to the account in the session setting app.account_id (supabase/schema.sql).
-    The app doesn't set it yet, so the database tests run as account 1. Does nothing without
+    Rows belong to the account in the session setting app.account_id (supabase/schema.sql);
+    db.connect sets it, and seeding SQL in the tests gets this default. Does nothing without
     a test database.
     """
     admin = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -43,6 +53,4 @@ def test_database_account():
                           execute format('alter database %I set app.account_id = 1',
                                          current_database());
                         end $$""")
-        conn.execute("insert into accounts (id, name) values (1, 'Test') on conflict do nothing")
-        conn.execute("select setval(pg_get_serial_sequence('accounts', 'id'), "
-                     "(select max(id) from accounts))")
+        access.seed_owner(conn)

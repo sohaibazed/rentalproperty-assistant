@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Members · Rental Agent{% endblock %}
+{% block content %}
+<h1>Members</h1>
+{% include "_db_error.html" %}
+<p class="muted">Who can open this account. <strong>Owners</strong> can also manage this list;
+  <strong>editors</strong> can change everything else; <strong>viewers</strong> can look but not change anything.
+  Each person also needs their email in the Cloudflare Access policy, or Cloudflare won't let them sign in.</p>
+
+<section class="card">
+  <table>
+    <thead><tr><th>Email</th><th>Role</th><th>Since</th><th></th></tr></thead>
+    <tbody>{% for m in members %}<tr>
+      <td>{{ m.email }}</td>
+      <td>{{ m.role }}</td>
+      <td>{{ m.created_at.date() | long_date }}</td>
+      <td>{% if m.user_id != request.state.member.user_id %}
+        <form method="post" action="/members/{{ m.user_id }}/remove" class="inline"><button class="secondary">Remove</button></form>
+      {% endif %}</td>
+    </tr>{% else %}<tr><td colspan="4" class="muted">No members yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Add someone, or change their role</h2>
+  <form method="post" action="/members" class="grid-form">
+    <label class="wide">Email <input type="email" name="email" required placeholder="name@example.com"></label>
+    <label>Role
+      <select name="role">{% for r in roles %}<option {% if r == "viewer" %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
+    </label>
+    <button>Save</button>
+  </form>
+</section>
+{% endblock %}

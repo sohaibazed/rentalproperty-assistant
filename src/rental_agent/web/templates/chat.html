@@ -9,7 +9,7 @@
   <div class="thread" id="thread">
     <div class="inner">
       {% if flash %}<p class="flash {{ flash.kind }}">{{ flash.message }}</p>{% endif %}
-      {% if db_error %}<p class="flash error">{{ db_error }} <a href="/settings">Open Settings</a></p>{% endif %}
+      {% include "_db_error.html" %}
       {% if empty %}<h1 class="hero">How can I help with the rental?</h1>{% endif %}
       {% for m in messages %}
         {% if m.role == "user" %}
