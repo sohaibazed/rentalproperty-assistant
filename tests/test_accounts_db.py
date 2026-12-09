@@ -9,6 +9,8 @@ from contextlib import contextmanager
 import psycopg
 import pytest
 
+from rental_agent import db
+
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (DB and ADMIN), reason="no test database configured")
@@ -117,6 +119,15 @@ def test_each_account_sees_only_its_own_rows(accounts):
             assert conn.execute("update properties set city = 'X' where id = %s",
                                 (ids[other]["property"],)).rowcount == 0
     assert admin("select distinct city from properties") == [("Plano",)]
+
+
+def test_the_apps_connection_is_one_account(accounts):
+    _, b, ids = accounts
+    with db.connect(DB, b) as conn:
+        assert [p.id for p in db.load_properties(conn)] == [ids[b]["property"]]
+        conn.rollback()    # the account stays set after a rollback
+        new = conn.execute("insert into tenants (full_name) values ('New') returning account_id")
+        assert new.fetchone()[0] == b
 
 
 def test_a_session_without_an_account_sees_and_adds_nothing(accounts):

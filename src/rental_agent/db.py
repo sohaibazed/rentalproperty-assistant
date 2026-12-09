@@ -25,8 +25,13 @@ class Property:
         return f"{self.address} {self.unit}".strip() if self.unit else self.address
 
 
-def connect(db_url: str) -> psycopg.Connection:
-    return psycopg.connect(db_url)
+def connect(db_url: str, account_id: int = 1) -> psycopg.Connection:
+    """Open the database as one account: row-level security (supabase/schema.sql) shows only
+    its rows, and new rows belong to it. Account 1 until the app can choose an account."""
+    conn = psycopg.connect(db_url)
+    conn.execute("select set_config('app.account_id', %s, false)", (str(account_id),))
+    conn.commit()    # a later rollback would otherwise undo the setting
+    return conn
 
 
 def load_properties(conn: psycopg.Connection) -> list[Property]:

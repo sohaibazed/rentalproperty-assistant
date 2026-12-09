@@ -27,6 +27,8 @@ from pathlib import Path, PurePosixPath
 import psycopg
 from psycopg import sql
 
+from rental_agent import db
+
 log = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"            # under artifacts/
@@ -87,7 +89,7 @@ def create(db_url: str, artifacts_dir: Path, memory_dir: Path, today: date) -> B
 
 
 def _export_tables(db_url: str, zf: zipfile.ZipFile, manifest: dict) -> None:
-    with psycopg.connect(db_url) as conn:
+    with db.connect(db_url) as conn:
         # One read-only snapshot: every table is read as it was at the same moment.
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         conn.read_only = True
@@ -197,7 +199,7 @@ def restore(zip_path: Path, db_url: str, artifacts_dir: Path, memory_dir: Path,
     manifest = verify(zip_path)
     result = Restore()
     with zipfile.ZipFile(zip_path) as zf:
-        with psycopg.connect(db_url) as conn:
+        with db.connect(db_url) as conn:
             _restore_tables(conn, zf, manifest["tables"], result)
         for name, digest in manifest["files"].items():
             if name.startswith(f"{TRACES_PREFIX}/"):

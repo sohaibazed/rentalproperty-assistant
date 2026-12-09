@@ -70,6 +70,7 @@ def to_sql(docs: list[dict]) -> str:
         "-- SSN-like numbers redacted). Contains personal details: this file is git-ignored.\n"
         "-- Run in the Supabase SQL Editor after supabase/schema.sql. Safe to re-run:\n"
         "-- documents are matched by path and updated.\n\n"
+        "select set_config('app.account_id', '1', false);   -- the documents belong to account 1\n\n"
         "insert into reference_documents (path, category, title, pages, content) values\n"
         f"{rows}\n"
         "on conflict (path) do update set category = excluded.category, title = excluded.title,\n"
