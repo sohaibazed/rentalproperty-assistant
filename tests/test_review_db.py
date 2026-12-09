@@ -17,6 +17,7 @@ from rental_agent.web.app import create_app
 from rental_agent.web.chat_views import ChatManager
 from rental_agent.web.jobs import JobManager
 from rental_agent.web.secrets import SecretStore
+from tests import access
 from tests.test_statement_import import tx
 
 DB = os.environ.get("TEST_DATABASE_URL")
@@ -47,8 +48,7 @@ def client(tmp_path, monkeypatch):
                      "schedule_e_category, source_message_id, needs_review) values "
                      "(1, 54.20, '2026-05-10', 'Home Depot', 'repairs', 'gmail-e1', true), "
                      "(null, 89.99, '2026-06-01', 'Costco', 'supplies', %s, true)", (costco_id,))
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                 "RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
                  "RENTAL_DATA_DIR": str(tmp_path / "data"),
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(k, v)
@@ -57,7 +57,7 @@ def client(tmp_path, monkeypatch):
     store.set("RENTAL_DB_URL", DB)
     app = create_app(store=store, manager=JobManager(store), chats=ChatManager(store))
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"}, headers=ORIGIN)
+        c.headers.update(access.headers())
         yield c
 
 

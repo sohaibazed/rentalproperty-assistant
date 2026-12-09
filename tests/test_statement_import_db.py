@@ -17,6 +17,7 @@ from rental_agent.web.app import create_app
 from rental_agent.web.chat_views import ChatManager
 from rental_agent.web.jobs import JobManager
 from rental_agent.web.secrets import SecretStore
+from tests import access
 from tests.test_statement_import import tx
 
 DB = os.environ.get("TEST_DATABASE_URL")
@@ -62,8 +63,7 @@ def test_tool_marks_existing_then_card_saves_ticked_rows(seeded, tmp_path, monke
     assert [x["include"] for x in rows] == [True, False, True, True, False]
     assert rows[1]["existing"] == "same amount already recorded on Oct 3"
 
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                 "RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
                  "RENTAL_DATA_DIR": str(tmp_path / "data"),
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(k, v)
@@ -78,7 +78,7 @@ def test_tool_marks_existing_then_card_saves_ticked_rows(seeded, tmp_path, monke
     pid = proposals[0]["id"]
     app = create_app(store=store, manager=JobManager(store), chats=ChatManager(store))
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"}, headers=ORIGIN)
+        c.headers.update(access.headers())
         page = c.get(f"/c/{chat_id}").text
         assert "Save ticked rows" in page and "same amount already recorded on Oct 3" in page
         ticked = [x["id"] for x in rows if x["include"]]

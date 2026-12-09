@@ -53,7 +53,8 @@ A private web app that helps run a small rental-property LLC:
   (PDF) to upload for the hearing.
 - **Memory**: `memory/memory.md` holds your standing rules for every chat and job.
 
-It runs in Docker on your Mac at <https://localhost:8080>. Data lives in Supabase (Postgres),
+It runs in Docker on your Mac, reached through a Cloudflare Tunnel with Cloudflare Access as
+the sign-in. Data lives in Supabase (Postgres),
 and Claude does the reading, research and extraction.
 
 ## Contents
@@ -74,6 +75,8 @@ and Claude does the reading, research and extraction.
 
 - A Mac with [Docker Desktop](https://www.docker.com/products/docker-desktop/) running.
 - [`uv`](https://docs.astral.sh/uv/) (used once by `make init-env`): `brew install uv`.
+- A domain on a [Cloudflare](https://dash.cloudflare.com) account, for the tunnel and
+  Cloudflare Access (free Zero Trust plan).
 - Accounts: [Supabase](https://supabase.com) (free plan is fine),
   [Google Cloud](https://console.cloud.google.com) (free), and either an
   [Anthropic API key](https://console.anthropic.com) or a Claude subscription with
@@ -81,66 +84,42 @@ and Claude does the reading, research and extraction.
 
 ## 2. Start the app
 
+The app has no login of its own. **Cloudflare Access** signs people in, and a
+**Cloudflare Tunnel** is the only way to reach the app, from your Mac or your phone. The app
+publishes no port. It refuses any request that doesn't carry Access's signed token, so
+nothing reaches it without going through Cloudflare. You need a domain on your Cloudflare
+account; everything below is in the Cloudflare dashboard under **Zero Trust** (the free plan
+covers up to 50 users).
+
+### 2.1 Create the env file
+
 From the project folder:
 
 ```bash
 make init-env
 ```
 
-This runs once. It asks for the email and password you will sign in with, and creates the
-**env file**, `~/.config/rental-agent/rental.env`. That one file holds every secret and login:
+This runs once. It creates the **env file**, `~/.config/rental-agent/rental.env`, which holds
+every secret the app needs:
 
 | In the env file | What it is |
 |---|---|
-| `RENTAL_UI_USERNAME`, `RENTAL_UI_PASSWORD` | The email and password you sign in with. You choose them. |
-| `RENTAL_SECRET_KEY` | A random value that signs your login session. Generated for you. |
+| `CLOUDFLARE_TUNNEL_TOKEN`, `RENTAL_PUBLIC_URL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | The tunnel and Access settings. You copy them in (section 2.2). Required. |
+| `RENTAL_SECRET_KEY` | A random value that signs the app's session cookie (messages, Gmail sign-in). Generated for you. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional: the keys the app sends its traces with. You copy them in (section [Traces](#traces)). |
 | `RENTAL_DB_URL`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_CLIENT_CONFIG`, `GMAIL_TOKEN` | What you save later on the **Settings** page (sections 3 to 5). |
 
 - **Plain text.** The file is not encrypted. Anyone who can read it has your database, your
-  Claude key and your password. It is readable by your Mac user only, and it is outside the
+  Claude key and your tunnel. It is readable by your Mac user only, and it is outside the
   project folder, so it can't be committed to git. Keep it out of shared or synced folders.
 - **One file, wherever you start from.** It is not in a Docker volume, so removing volumes or
   starting the app from another copy of the project never loses your settings.
 - **Editing it.** The Settings page saves into it. You can also edit it by hand: one
   `NAME='value'` per line, in single quotes (a value can't hold a single quote), then run
-  `make up`. To change your login email or password, edit those two lines.
+  `make up`.
 - **Back it up.** It is not in the app's own backup. Your Mac's backup (Time Machine) covers it.
 
-Then build and start:
-
-```bash
-make up
-```
-
-Open <https://localhost:8080> and sign in. The app only listens on your Mac (`127.0.0.1`).
-Other commands: `make down` (stop), `make logs` (follow logs).
-Run `make up` again after pulling new code or editing the env file.
-
-**The certificate warning.** The app uses HTTPS with a self-signed certificate: the first
-`make up` creates it in `~/.config/rental-agent/tls/`, next to the env file. No certificate authority vouches for it, so your browser says the connection is not
-private. Continue anyway: **Advanced → Proceed to localhost** in Chrome, **Show Details →
-visit this website** in Safari. The browser asks again from time to time. The old
-`http://localhost:8080` address no longer answers, so update your bookmark.
-
-The certificate is valid for 825 days. To make a new one, delete the two files in that folder
-and run `make up`.
-
-### Phone access with a Cloudflare Tunnel (optional)
-
-A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
-lets your phone open the app at a name on your own domain, for example
-`https://rental.example.com`, with a real certificate and no browser warning. `make up`
-starts a `cloudflared` container next to the app. It only makes outbound connections to
-Cloudflare: no port is opened on your Mac or your router.
-
-Unlike `https://localhost:8080`, that name is on the public internet. Steps 2 and 3 put
-**Cloudflare Access** in front of it: Cloudflare asks for a one-time code sent to your email
-before anyone reaches the app's own login page. Do them before step 4, so the app is never
-open without it.
-
-You need a domain on your Cloudflare account. Everything below is in the Cloudflare
-dashboard under **Zero Trust** (the free plan is enough).
+### 2.2 Set up the tunnel and Access
 
 1. **Create the tunnel.** Under **Networks > Tunnels**, create a tunnel of type
    **Cloudflared** and name it `rental-agent`. The next page shows an install command that
@@ -151,37 +130,55 @@ dashboard under **Zero Trust** (the free plan is enough).
    - **Service**: type `HTTPS`, URL `rental-agent:8080`.
    - Under **Additional application settings > TLS**, turn on **No TLS Verify**. The app's
      certificate is self-signed; this hop stays inside Docker on your Mac.
-3. **Restrict it to you.** Under **Access > Applications**, add a **Self-hosted**
+3. **Decide who gets in.** Under **Access > Applications**, add a **Self-hosted**
    application for the same hostname. Give it one policy with action **Allow** and the rule
-   **Include > Emails >** your email address. Leave everything else off; with no other
-   policy, everyone else is refused.
-4. **Start it.** Open the env file. Its top has two lines for the tunnel: put the token in
-   the first and remove the `# ` from both, so they read:
+   **Include > Emails >** your email address (add more emails later for other people).
+   Leave everything else off; with no other policy, everyone else is refused. Access sends
+   each person a one-time code by email, unless you add an identity provider such as Google.
+4. **Copy the two Access values.** Open the application's **Overview** tab and copy the
+   **Application Audience (AUD) Tag**. Your **team domain**, `<team>.cloudflareaccess.com`,
+   is shown in the Zero Trust **Settings** (team name and domain); it is also the address of
+   the page where Cloudflare asks for your email.
+5. **Fill in the env file.** Its top has four commented lines. Fill them in and remove the
+   `# ` in front of each, so they read:
 
    ```
    CLOUDFLARE_TUNNEL_TOKEN='eyJ...'
-   COMPOSE_PROFILES='cloudflare'
+   RENTAL_PUBLIC_URL='https://rental.example.com'
+   CF_ACCESS_TEAM_DOMAIN='<team>.cloudflareaccess.com'
+   CF_ACCESS_AUD='<the AUD tag>'
    ```
 
-   Then run `make up`. It starts the container only when both lines are there. Check it with
-   `docker logs rental-agent-cloudflared`; the tunnel shows as **Healthy** in the dashboard.
-5. **Open it.** On your phone, open the hostname. Cloudflare asks for your email and sends a
-   code; after that, sign in to the app as usual. From a browser that is not signed in to
-   Access, check that you get Cloudflare's page and not the app's login page.
+   `make up` refuses to start until all four are set.
 
-**Connect Gmail** sends Google one return address, built from `RENTAL_PUBLIC_URL`
-(`https://localhost:8080` by default). To connect Gmail through the tunnel, add this line to
-the env file with your hostname, run `make up`, and use
-`https://<your hostname>/oauth/gmail/callback` as the redirect URI in section 5.3:
+### 2.3 Start it
 
-```
-RENTAL_PUBLIC_URL='https://rental.example.com'
+```bash
+make up
 ```
 
-Then click **Connect Gmail** from that hostname, not from localhost: Google sends the browser
-back there, and only a browser signed in at that hostname gets through. To turn phone access off, put `# ` back in front of the
-two lines in the env file, run `make up` and `docker rm -f rental-agent-cloudflared`, and
-delete the tunnel in the dashboard.
+Open your hostname, for example `https://rental.example.com`, on your Mac or your phone.
+Cloudflare asks for your email and sends a code; after that you are in the app. From a
+browser that is not signed in to Access, check that you get Cloudflare's page, not the app.
+**Sign out** in the sidebar ends the Access sign-in.
+
+Other commands: `make down` (stop), `make logs` (follow logs), and
+`docker logs rental-agent-cloudflared` for the tunnel (it shows as **Healthy** in the
+dashboard). Run `make up` again after pulling new code or editing the env file.
+
+**Who can sign in** is decided only in the Access application's policy. To let someone in,
+add their email there; to lock someone out, remove it. The app checks the signature, issuer,
+expiry and audience of the token on every request, so a token for another Access
+application, or one sent without going through Cloudflare, is refused.
+
+**Coming from the old email + password login?** Delete the `RENTAL_UI_USERNAME`,
+`RENTAL_UI_PASSWORD` and `COMPOSE_PROFILES` lines from the env file; nothing reads them now.
+`https://localhost:8080` no longer answers; use your hostname instead.
+
+**HTTPS inside Docker.** The app still serves HTTPS with a self-signed certificate, for the
+hop from the tunnel container. The first `make up` creates it in
+`~/.config/rental-agent/tls/`, next to the env file. It is valid for 825 days; to make a new
+one, delete the two files in that folder and run `make up`.
 
 The rest of the setup happens on the **Settings** page.
 
@@ -305,12 +302,11 @@ stay in Testing, click **Reconnect Gmail** in Settings once a week.
 3. Under **Authorized redirect URIs**, add exactly:
 
    ```text
-   https://localhost:8080/oauth/gmail/callback
+   https://<your hostname>/oauth/gmail/callback
    ```
 
-   If you set `RENTAL_PUBLIC_URL` for the Cloudflare Tunnel (section 2), use
-   `https://<your hostname>/oauth/gmail/callback` instead. The Settings page shows the
-   address the app sends; it must match this one exactly.
+   That is `RENTAL_PUBLIC_URL` from section 2.2 followed by `/oauth/gmail/callback`. The
+   Settings page shows the address the app sends; it must match this one exactly.
 
 4. Click **Create**, then **Download JSON**.
 
@@ -418,7 +414,8 @@ Restart with `make up` after changing code, templates or prompts.
 | A trace of every Claude call (see [Traces](#traces)) | Langfuse, a separate stack on your Mac with its own data folder |
 | `reference/` (your documents; read-only to the app) | Folder on your Mac |
 | `config/` (`email_sources.toml`, `models.toml`) | Folder on your Mac |
-| Every secret and login: database URL, Claude key, Gmail connection, login email and password, Langfuse API keys, Cloudflare Tunnel token (optional) | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
+| Every secret: database URL, Claude key, Gmail connection, Langfuse API keys, Cloudflare Tunnel token and Access settings | `~/.config/rental-agent/rental.env` on your Mac, in plain text |
+| Who can sign in | The Cloudflare Access application's policy (section 2.2) |
 | Chat session files (safe to lose) | `~/.config/rental-agent/data/` on your Mac |
 | Docker volumes | None. Removing the containers or Docker's volumes loses nothing. |
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
@@ -527,10 +524,10 @@ leaves that file in the zip.
 
 | Problem | Fix |
 |---|---|
-| `make up` says there is no env file, or a variable isn't set | Run `make init-env` first. |
-| The browser says the connection is not private | Expected: the certificate is self-signed (section 2). Continue to the site. |
-| `http://localhost:8080` shows an error or an empty response | The app answers only on `https://localhost:8080`. |
-| Can't sign in | Check `RENTAL_UI_USERNAME` and `RENTAL_UI_PASSWORD` in `~/.config/rental-agent/rental.env`, correct them there, then run `make up`. |
+| `make up` says there is no env file, or a variable isn't set | Run `make init-env` first, then fill in the Cloudflare lines (section 2.2). |
+| `https://localhost:8080` doesn't answer | Expected: the app publishes no port. Open your tunnel hostname. |
+| "Not signed in. Open …" | The request didn't come through Cloudflare Access, or `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` don't match the Access application (section 2.2). Correct them in the env file, then run `make up`. |
+| Cloudflare refuses your email | Add it to the Access application's policy (section 2.2). |
 | "Can't reach the database" | Use the **Session pooler** URL with user `rental_agent.<project-ref>` (section 3.4), URL-encode special characters, and check the project isn't paused. |
 | "Tenant or user not found" | The username is missing its project ref: it must be `rental_agent.<project-ref>`, not just `rental_agent`. |
 | "permission denied", "relation ... does not exist" or "The database is missing a newer table or column" | Run [`supabase/schema.sql`](supabase/schema.sql) again (section 3.2), for example after pulling a newer version. |

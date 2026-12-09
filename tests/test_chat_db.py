@@ -16,6 +16,7 @@ from rental_agent.web.app import create_app
 from rental_agent.web.chat_views import ChatManager
 from rental_agent.web.jobs import JobManager
 from rental_agent.web.secrets import SecretStore
+from tests import access
 from tests.test_doc_import import FORM_1098
 
 DB = os.environ.get("TEST_DATABASE_URL")
@@ -27,7 +28,7 @@ JPEG = b"\xff\xd8\xff\xe0 fake receipt"
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com", "RENTAL_SCHEDULER": "off",
+    for k, v in {"RENTAL_SCHEDULER": "off",
                  "RENTAL_ARTIFACTS_DIR": str(tmp_path / "artifacts"),
                  "RENTAL_DATA_DIR": str(tmp_path / "data"),
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory" / "memory.md")}.items():
@@ -74,7 +75,7 @@ def client(tmp_path, monkeypatch):
     app = create_app(store=store, manager=JobManager(store, run_fn=fake_job),
                      chats=ChatManager(store, turn_fn=fake_turn))
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"}, headers=ORIGIN)
+        c.headers.update(access.headers())
         yield c
 
 

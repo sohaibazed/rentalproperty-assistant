@@ -14,6 +14,7 @@ from rental_agent.web.app import create_app
 from rental_agent.web.chat_views import ChatManager
 from rental_agent.web.jobs import JobManager
 from rental_agent.web.secrets import SecretStore
+from tests import access
 
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -121,8 +122,7 @@ def test_only_collin_county(collin_property):
 
 @pytest.fixture
 def client(collin_property, tmp_path, monkeypatch):
-    for name, value in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                        "RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
+    for name, value in {"RENTAL_SCHEDULER": "off", "RENTAL_ARTIFACTS_DIR": str(tmp_path),
                         "RENTAL_DATA_DIR": str(tmp_path / "data"),
                         "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(name, value)
@@ -132,8 +132,7 @@ def client(collin_property, tmp_path, monkeypatch):
     store.set("RENTAL_DB_URL", DB)
     app = create_app(store=store, manager=JobManager(store), chats=ChatManager(store))
     with TestClient(app) as client:
-        client.post("/login", data={"email": "owner@example.com", "password": "pw"},
-                    headers=ORIGIN)
+        client.headers.update(access.headers())
         yield client
 
 

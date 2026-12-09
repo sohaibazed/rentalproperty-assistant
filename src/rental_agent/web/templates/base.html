@@ -6,12 +6,11 @@
   <title>{% block title %}Rental Agent{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
   {# Not deferred: it applies the saved sidebar state before the page paints. #}
-  {% if request.session.get("auth") %}<script src="/static/sidebar.js"></script>{% endif %}
+  <script src="/static/sidebar.js"></script>
   {% block head %}{% endblock %}
 </head>
 <body>
   {% macro icon(d, cls="icon") %}<svg class="{{ cls }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d }}"/></svg>{% endmacro %}
-  {% if request.session.get("auth") %}
   {# The sidebar's buttons: each group opens to show its pages. (title, icon path, pages) #}
   {% set groups = [
     ("Overview", "M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z",
@@ -64,12 +63,10 @@
       {% if memory_rules is defined %}
       <p class="side-note label">Memory: {{ memory_rules }} rule{{ "" if memory_rules == 1 else "s" }} · <a href="/memory">edit</a></p>
       {% endif %}
-      <form method="post" action="/logout">
-        <button class="side-row" title="Signed in as {{ request.session.get('user', '') }}">{{ icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4l-4 4M19 12H9") }}<span class="label">Sign out</span></button>
-      </form>
+      {# Cloudflare Access serves this path on the tunnel hostname and ends its sign-in. #}
+      <a class="side-row" href="/cdn-cgi/access/logout" title="Signed in as {{ request.state.user }}">{{ icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4l-4 4M19 12H9") }}<span class="label">Sign out</span></a>
     </aside>
     <div class="backdrop" id="backdrop"></div>
-  {% endif %}
   {% block main %}
   <main class="page">
     {% if busy %}<p class="banner">A job is running. New jobs wait until it finishes.</p>{% endif %}
@@ -77,6 +74,6 @@
     {% block content %}{% endblock %}
   </main>
   {% endblock %}
-  {% if request.session.get("auth") %}</div>{% endif %}
+  </div>
 </body>
 </html>

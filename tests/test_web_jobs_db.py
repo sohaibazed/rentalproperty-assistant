@@ -14,6 +14,7 @@ from rental_agent.web.app import create_app
 from rental_agent.web.chat_views import ChatManager
 from rental_agent.web.jobs import JobManager
 from rental_agent.web.secrets import SecretStore
+from tests import access
 
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -86,13 +87,11 @@ def test_claude_cost_is_tied_to_the_run(manager, tmp_path, monkeypatch):
         assert [(r["id"], r["cost_usd"]) for r in db.job_runs(conn)] == [
             (second, None), (first, Decimal("0.75"))]
 
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                 "RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     app = create_app(store=manager.store, manager=manager, chats=ChatManager(manager.store))
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"},
-               headers={"origin": "http://testserver"})
+        c.headers.update(access.headers())
         assert "Claude cost $0.75 (2 calls, Opus 5.5)" in c.get(f"/runs/{first}").text
         assert "no Claude calls" in c.get(f"/runs/{second}").text
         page = " ".join(c.get("/jobs").text.split())
@@ -134,13 +133,11 @@ def test_jobs_page_lists_recent_runs_then_all(manager, tmp_path, monkeypatch):
         for n in range(1, 13):
             conn.execute("insert into job_runs (job, status, summary) values (%s, 'success', 'ok')",
                          ("tax-report" if n % 2 else "sync-email",))
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                 "RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data")}.items():
         monkeypatch.setenv(k, v)
     app = create_app(store=manager.store, manager=manager, chats=ChatManager(manager.store))
-    origin = {"origin": "http://testserver"}
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"}, headers=origin)
+        c.headers.update(access.headers())
         page = c.get("/jobs").text                       # the ten newest, above the job forms
         assert page.count('<a href="/runs/') == 10 and 'href="/runs/2"' not in page
         assert "Recent runs" in page and "Show all runs" in page

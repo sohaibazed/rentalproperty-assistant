@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import getpass
 import json
 import logging
 import os
@@ -36,17 +35,19 @@ from rental_agent.web.secrets import SecretStore
 
 # Random values `init-env` creates; nobody types them.
 GENERATED = {
-    "RENTAL_SECRET_KEY": "signs the web UI's login sessions",
+    "RENTAL_SECRET_KEY": "signs the web UI's session cookie (messages, Gmail sign-in)",
 }
 ENV_FILE_HEADER = """\
-# Rental Agent: every secret and login, in plain text. Keep this file private.
+# Rental Agent: every secret, in plain text. Keep this file private.
 # Format: NAME='value' in single quotes. A value can't hold a single quote.
 # After editing by hand, run `make up` again.
 #
-# Phone access through a Cloudflare Tunnel (optional): put the tunnel's token in the first
-# line below and remove the "# " from both lines.
+# Required: the Cloudflare Tunnel and Access settings (SETUP.md, section 2). Fill in the four
+# lines below and remove the "# " in front of each.
 # CLOUDFLARE_TUNNEL_TOKEN='eyJ...'
-# COMPOSE_PROFILES='cloudflare'
+# RENTAL_PUBLIC_URL='https://rental.example.com'
+# CF_ACCESS_TEAM_DOMAIN='<team>.cloudflareaccess.com'
+# CF_ACCESS_AUD='<Application Audience (AUD) tag>'
 """
 
 
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="replace files on disk that differ from the backup")
 
     sub.add_parser("init-env",
-                   help="create the env file: asks for a login, generates the other secrets")
+                   help="create the env file and generate its random secrets")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -156,26 +157,8 @@ def _init_env() -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch(mode=0o600)
         path.write_text(ENV_FILE_HEADER)
-    changes: dict[str, str | None] = {}
-    if not have.get("RENTAL_UI_USERNAME"):
-        changes["RENTAL_UI_USERNAME"] = input("Login email for the web UI: ").strip().lower()
-    if not have.get("RENTAL_UI_PASSWORD"):
-        password = getpass.getpass("Choose a password for the web UI: ")
-        if password != getpass.getpass("Type it again: "):
-            print("The two passwords differ. Nothing was saved.", file=sys.stderr)
-            return 1
-        changes["RENTAL_UI_PASSWORD"] = password
-    for name in GENERATED:
-        if not have.get(name):
-            changes[name] = secrets.token_hex(32)
-    if not all(value for value in changes.values()):
-        print("The email and the password can't be empty. Nothing was saved.", file=sys.stderr)
-        return 1
-    try:
-        envfile.update(path, changes)
-    except ValueError as exc:
-        print(f"Nothing was saved: {exc}.", file=sys.stderr)
-        return 1
+    changes = {name: secrets.token_hex(32) for name in GENERATED if not have.get(name)}
+    envfile.update(path, changes)
     print(f"{path}: added {', '.join(changes)}." if changes else f"{path}: nothing was missing.")
     return 0
 

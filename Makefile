@@ -64,12 +64,12 @@ RENTAL_ENV_FILE := $(RENTAL_CONFIG_DIR)/rental.env
 RENTAL_TLS_DIR := $(RENTAL_CONFIG_DIR)/tls
 COMPOSE := RENTAL_CONFIG_DIR="$(RENTAL_CONFIG_DIR)" docker compose --env-file "$(RENTAL_ENV_FILE)"
 
-init-env:  ## One time: create the env file (asks for a login email + password, generates the rest)
+init-env:  ## One time: create the env file (generates its random secrets)
 	@RENTAL_ENV_FILE="$(RENTAL_ENV_FILE)" $(PY) init-env
 
-# HTTPS uses a self-signed certificate for localhost. The certificate and its private key
+# HTTPS inside Docker uses a self-signed certificate. The certificate and its private key
 # reach the container as Docker secrets. The key is not a login secret: it only encrypts the
-# connection between your browser and the app on this Mac.
+# hop between the Cloudflare Tunnel container and the app, both on this Mac.
 tls-cert:  ## Create the self-signed HTTPS certificate if there is none (make up runs this)
 	@if [ -f "$(RENTAL_TLS_DIR)/cert.pem" ] && [ -f "$(RENTAL_TLS_DIR)/key.pem" ]; then \
 	   echo "HTTPS certificate already in $(RENTAL_TLS_DIR)."; \
@@ -84,14 +84,21 @@ tls-cert:  ## Create the self-signed HTTPS certificate if there is none (make up
 	   echo "Created a self-signed HTTPS certificate in $(RENTAL_TLS_DIR), valid for 825 days."; \
 	 fi
 
+# The Cloudflare Tunnel and Access settings the app can't start without (SETUP.md, section 2).
+REQUIRED_ENV := CLOUDFLARE_TUNNEL_TOKEN RENTAL_PUBLIC_URL CF_ACCESS_TEAM_DOMAIN CF_ACCESS_AUD
+
 env-file:
 	@test -f "$(RENTAL_ENV_FILE)" || { echo "No $(RENTAL_ENV_FILE). Run make init-env first."; exit 1; }
+	@missing=""; for name in $(REQUIRED_ENV); do \
+	   grep -Eq "^$$name='.+'" "$(RENTAL_ENV_FILE)" || missing="$$missing $$name"; \
+	 done; \
+	 test -z "$$missing" || { echo "Set$$missing in $(RENTAL_ENV_FILE) (SETUP.md, section 2)."; exit 1; }
 
-up: env-file tls-cert  ## Build and start the web UI at https://localhost:8080 (and the Cloudflare Tunnel, if set up)
+up: env-file tls-cert  ## Build and start the web UI and its Cloudflare Tunnel
 	@# Created here, owner-only, so Docker does not create it with open permissions.
 	@mkdir -p "$(RENTAL_CONFIG_DIR)/data" && chmod 700 "$(RENTAL_CONFIG_DIR)/data"
 	$(COMPOSE) up -d --build
-	@echo "Open https://localhost:8080 (the browser warns once about the self-signed certificate)"
+	@echo "Open the tunnel hostname (RENTAL_PUBLIC_URL in $(RENTAL_ENV_FILE)); Cloudflare Access signs you in"
 	@echo "Traces of every Claude call: http://localhost:3000 (Langfuse; see SETUP.md, Traces)"
 
 down: env-file  ## Stop the web UI (your settings stay in the env file)

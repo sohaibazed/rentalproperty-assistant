@@ -13,6 +13,7 @@ from rental_agent import runner
 from rental_agent.config import Settings
 from rental_agent.jobs import lease
 from rental_agent.jobs import rent_research as rr
+from tests import access
 
 DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
@@ -90,8 +91,7 @@ def test_dry_run_saves_nothing_and_keeps_the_saved_report(seeded, tmp_path, monk
 
 def test_save_dry_run_from_the_run_page(seeded, tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path))
-    for k, v in {"RENTAL_UI_PASSWORD": "pw", "RENTAL_UI_USERNAME": "owner@example.com",
-                 "RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data"),
+    for k, v in {"RENTAL_SCHEDULER": "off", "RENTAL_DATA_DIR": str(tmp_path / "data"),
                  "RENTAL_MEMORY_FILE": str(tmp_path / "memory.md")}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("RENTAL_SECRET_KEY", raising=False)
@@ -109,7 +109,7 @@ def test_save_dry_run_from_the_run_page(seeded, tmp_path, monkeypatch):
     app = create_app(store=store, manager=JobManager(store, run_fn=runner.run_job),
                      chats=ChatManager(store))
     with TestClient(app) as c:
-        c.post("/login", data={"email": "owner@example.com", "password": "pw"}, headers=origin)
+        c.headers.update(access.headers())
         c.post("/jobs/research-rent", data={"property_id": str(seeded), "dry_run": "on"},
                headers=origin)
         for _ in range(200):

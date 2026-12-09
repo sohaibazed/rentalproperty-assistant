@@ -1,10 +1,12 @@
 from datetime import date
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from rental_agent.web.app import create_app
 from rental_agent.web.secrets import SecretStore
+from tests import access
 
 ORIGIN = {"origin": "http://testserver"}
 SECRET = "sk-ant-super-secret-value-1234"
@@ -13,8 +15,6 @@ SECRET = "sk-ant-super-secret-value-1234"
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTAL_ENV_FILE", str(tmp_path / "rental.env"))
-    monkeypatch.setenv("RENTAL_UI_PASSWORD", "pw")
-    monkeypatch.setenv("RENTAL_UI_USERNAME", "owner@example.com")
     monkeypatch.setenv("RENTAL_SCHEDULER", "off")
     monkeypatch.setenv("RENTAL_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RENTAL_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
@@ -28,45 +28,64 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture
 def client(env):
     with TestClient(create_app()) as c:
-        c.post("/login", data={"email": "Owner@Example.com ", "password": "pw"}, headers=ORIGIN)
+        c.headers.update(access.headers())
         yield c
 
 
-def test_session_cookie_survives_the_return_from_google(env):
+def session_cookie(c: TestClient) -> str:
+    """The cookie a flash message sets (a rejected Settings value)."""
+    r = c.post("/settings/secret", data={"name": "GMAIL_CLIENT_CONFIG", "value": "not json"},
+               headers=ORIGIN, follow_redirects=False)
+    return r.headers["set-cookie"].lower()
+
+
+def test_session_cookie_survives_the_return_from_google(client):
     """Google redirects back from another site; a strict cookie would be left out and the
-    Gmail callback would land on the login page."""
-    with TestClient(create_app()) as c:
-        r = c.post("/login", data={"email": "owner@example.com", "password": "pw"},
-                   headers=ORIGIN, follow_redirects=False)
-        assert "samesite=lax" in r.headers["set-cookie"].lower()
-        # Cross-site POSTs are still refused, with or without the cookie.
-        assert c.post("/logout", headers={"origin": "https://evil.example"}).status_code == 403
+    Gmail callback would not find its pending sign-in."""
+    assert "samesite=lax" in session_cookie(client)
+    # Cross-site POSTs are still refused, with or without the cookie.
+    r = client.post("/settings/secret", data={"name": "ANTHROPIC_API_KEY", "value": "x"},
+                    headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
 
 
 def test_session_cookie_is_secure_when_served_over_https(env, monkeypatch):
-    def login_cookie() -> str:
+    def cookie() -> str:
         with TestClient(create_app()) as c:
-            r = c.post("/login", data={"email": "owner@example.com", "password": "pw"},
-                       headers=ORIGIN, follow_redirects=False)
-            return r.headers["set-cookie"].lower()
+            c.headers.update(access.headers())
+            return session_cookie(c)
 
-    assert "secure" not in login_cookie()   # plain http: a Secure cookie would never come back
-    monkeypatch.setenv("RENTAL_PUBLIC_URL", "https://localhost:8080")
-    assert "; secure" in login_cookie()
+    assert "secure" not in cookie()   # plain http: a Secure cookie would never come back
+    monkeypatch.setenv("RENTAL_PUBLIC_URL", "https://rental.example.com")
+    assert "; secure" in cookie()
 
 
-def test_requires_login(env):
+def test_every_page_needs_a_valid_cloudflare_access_token(env):
+    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    refused = {
+        "no token": {},
+        "expired": {access.JWT: access.token(expires_in=-60)},
+        "another Access app": {access.JWT: access.token(audience="other-app")},
+        "another team": {access.JWT: access.token(issuer="https://evil.cloudflareaccess.com")},
+        "forged signature": {access.JWT: access.token(key=other_key)},
+        "not a JWT": {access.JWT: "garbage"},
+        # Anything that reaches the container without Cloudflare could set this header.
+        "email header alone": {"Cf-Access-Authenticated-User-Email": access.OWNER},
+    }
     with TestClient(create_app()) as c:
-        r = c.get("/", follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"] == "/login"
-        r = c.post("/login", data={"email": "owner@example.com", "password": "wrong"}, headers=ORIGIN)
-        assert "Wrong email or password." in r.text
-        assert c.get("/", follow_redirects=False).status_code == 303
-        r = c.post("/login", data={"email": "someone@else.com", "password": "pw"}, headers=ORIGIN)
-        assert "Wrong email or password." in r.text
-        assert c.get("/", follow_redirects=False).status_code == 303
-        c.post("/login", data={"email": "Owner@Example.com ", "password": "pw"}, headers=ORIGIN)
-        assert c.get("/").status_code == 200
+        for case, headers in refused.items():
+            for path in ("/", "/static/style.css", "/files/x.pdf"):
+                assert c.get(path, headers=headers).status_code == 401, (case, path)
+        assert c.post("/settings/secret", headers={**ORIGIN, **refused["expired"]},
+                      data={"name": "ANTHROPIC_API_KEY", "value": "x"}).status_code == 401
+        assert c.get("/healthz").text == "ok"                     # Docker's healthcheck
+        assert c.get("/", headers=access.headers()).status_code == 200
+
+
+def test_app_will_not_start_without_the_cloudflare_settings(env, monkeypatch):
+    monkeypatch.delenv("CF_ACCESS_AUD")
+    with pytest.raises(RuntimeError, match="CF_ACCESS_AUD"):
+        create_app()
 
 
 def test_cross_site_posts_are_blocked(client):
@@ -97,14 +116,14 @@ def test_unknown_secret_name_rejected(env):
         SecretStore(env / "rental.env").set("PATH", "/evil")
 
 
-def test_store_gives_jobs_the_settings_secrets_but_not_the_logins(env):
-    (env / "rental.env").write_text("RENTAL_UI_PASSWORD='pw'\nLANGFUSE_SECRET_KEY='k'\n")
+def test_store_gives_jobs_the_settings_secrets_but_not_the_others(env):
+    (env / "rental.env").write_text("RENTAL_SECRET_KEY='s'\nLANGFUSE_SECRET_KEY='k'\n")
     store = SecretStore(env / "rental.env")
     store.set("GMAIL_TOKEN", '{\n  "refresh_token": "r"\n}')          # pasted on several lines
     assert store.load() == {"GMAIL_TOKEN": '{"refresh_token":"r"}'}
     store.delete("GMAIL_TOKEN")
     assert store.load() == {}
-    assert "RENTAL_UI_PASSWORD='pw'" in (env / "rental.env").read_text()   # logins untouched
+    assert "RENTAL_SECRET_KEY='s'" in (env / "rental.env").read_text()   # others untouched
 
 
 def test_pages_explain_missing_database(client):
@@ -206,10 +225,10 @@ def test_every_page_has_the_sidebar_with_the_current_group_open(client):
     assert "No chats yet." in page
 
 
-def test_login_page_has_no_sidebar(env):
-    with TestClient(create_app()) as c:
-        page = c.get("/login").text
-    assert 'id="side"' not in page and "sidebar.js" not in page   # that script needs a login
+def test_sidebar_shows_who_is_signed_in_and_signs_out_through_access(client):
+    page = client.get("/settings").text
+    assert 'title="Signed in as owner@example.com"' in page
+    assert 'href="/cdn-cgi/access/logout"' in page
 
 
 def test_sidebar_lists_chats_on_other_pages(client, monkeypatch):

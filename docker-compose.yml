@@ -13,13 +13,13 @@ services:
     build: .
     image: rental-agent:local
     container_name: rental-agent
-    ports:
-      - "127.0.0.1:8080:8080"          # this Mac only; not reachable from your network
+    # No published port: the only way in is the Cloudflare Tunnel below, through Cloudflare
+    # Access. The app refuses any request without Access's signed JWT anyway.
     environment:
-      # The address you open the app at. Gmail's OAuth redirect URI is built from it
-      # (<this>/oauth/gmail/callback), so it must match the URI on the Google OAuth client.
-      # With the Cloudflare Tunnel, set RENTAL_PUBLIC_URL='https://<your hostname>' in the env file.
-      RENTAL_PUBLIC_URL: ${RENTAL_PUBLIC_URL:-https://localhost:8080}
+      # The tunnel hostname you open the app at, e.g. https://rental.example.com. Gmail's OAuth
+      # redirect URI is built from it (<this>/oauth/gmail/callback), so it must match the URI
+      # on the Google OAuth client.
+      RENTAL_PUBLIC_URL: ${RENTAL_PUBLIC_URL:?set RENTAL_PUBLIC_URL to your tunnel hostname in the env file}
       TZ: America/Chicago              # Plano, TX: the scheduler's "today"
       # Every Claude call, tool call and job run is sent to Langfuse, which runs as its own
       # stack on this Mac (SETUP.md, Traces). The project's two API keys are in the env file.
@@ -30,8 +30,8 @@ services:
       - rental_tls_cert
       - rental_tls_key
     volumes:
-      # ~/.config/rental-agent on your Mac. It holds rental.env (the login, and the secrets
-      # you save on the Settings page) and data/ (the chat's session files). Read-write,
+      # ~/.config/rental-agent on your Mac. It holds rental.env (the Cloudflare settings, and
+      # the secrets you save on the Settings page) and data/ (the chat's session files). Read-write,
       # because the Settings page, "Connect Gmail" and the chat save into it.
       - ${RENTAL_CONFIG_DIR:?run make up}:/config/rental-agent
       - ./artifacts:/app/artifacts     # reports, leases, receipts (shared with your Mac)
@@ -48,17 +48,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  # Optional access from your phone through a Cloudflare Tunnel. It starts only when the env
-  # file has CLOUDFLARE_TUNNEL_TOKEN and COMPOSE_PROFILES='cloudflare' (see the file's top).
-  # It makes outbound connections to Cloudflare only; no port is published and nothing on
-  # your router changes. Cloudflare serves the app at the hostname you gave the tunnel in the
-  # Cloudflare dashboard, with a real certificate.
-  # That hostname is on the public internet. Put a Cloudflare Access application in front of
-  # it (SETUP.md), so that only your email gets as far as the app's login page.
+  # The Cloudflare Tunnel: the only way to reach the app, from your Mac or your phone. It
+  # makes outbound connections to Cloudflare only; no port is published and nothing on your
+  # router changes. Cloudflare serves the app at the hostname you gave the tunnel, with a
+  # real certificate, behind a Cloudflare Access application that signs people in (SETUP.md).
   cloudflared:
     image: cloudflare/cloudflared:2026.11.2
     container_name: rental-agent-cloudflared
-    profiles: ["cloudflare"]
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token   # a file, not the token itself

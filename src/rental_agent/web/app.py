@@ -1,17 +1,16 @@
 """Web UI: run jobs, browse results, manage secrets. Start with `make up` (Docker).
 
-Security: email + password login, POSTs must come from this site (Origin check), scripts only from
-this app's own static files (strict CSP, no inline script), model output rendered as escaped
-Markdown with http(s)/mailto links only, secrets never rendered back, file downloads limited
-to artifacts/.
-Bind to localhost only; docker-compose publishes 127.0.0.1:8080 and serves it over HTTPS
-(uvicorn's own TLS, see the Dockerfile), so RENTAL_PUBLIC_URL there starts with https.
+Security: sign-in is Cloudflare Access, every request needs its signed JWT (web/auth.py),
+POSTs must come from this site (Origin check), scripts only from this app's own static files
+(strict CSP, no inline script), model output rendered as escaped Markdown with http(s)/mailto
+links only, secrets never rendered back, file downloads limited to artifacts/.
+docker-compose publishes no port: the only way in is the Cloudflare Tunnel, which reaches the
+app over HTTPS inside Docker (uvicorn's own TLS, see the Dockerfile).
 """
 
 import asyncio
 import contextlib
 import hashlib
-import hmac
 import html
 import os
 import re
@@ -25,7 +24,13 @@ from urllib.parse import urlparse
 import markdown
 import psycopg
 from fastapi import FastAPI, Form, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -44,11 +49,12 @@ from rental_agent.config import MODELS, artifacts_dir, reference_dir, setting
 from rental_agent.jobs import rent_research
 from rental_agent.jobs.lease import NOTICE_DAYS, long_date
 from rental_agent.web import chat_views, move_out_views, reminder_views, review_views
+from rental_agent.web.auth import JWT_HEADER, AccessVerifier
 from rental_agent.web.jobs import JobManager, scheduler
 from rental_agent.web.secrets import GMAIL_TOKEN, SECRETS, SecretStore
 
 HERE = Path(__file__).parent
-PUBLIC_PATHS = {"/login", "/static/style.css"}
+PUBLIC_PATHS = {"/healthz"}   # Docker's healthcheck, from inside the container
 OAUTH_TTL_SECONDS = 600
 RECENT_RUNS = 10     # runs listed on the Jobs page before "Show all runs"
 ALL_RUNS = 200
@@ -60,11 +66,7 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
     store = store or SecretStore.from_env()
     manager = manager or JobManager(store)
     chats = chats or chat_views.ChatManager(store)
-    password = setting("RENTAL_UI_PASSWORD")
-    username = (setting("RENTAL_UI_USERNAME") or "").strip().lower()
-    if not password or not username:
-        raise RuntimeError("RENTAL_UI_USERNAME and RENTAL_UI_PASSWORD must be set; "
-                           "run `make init-env`, then `make up`")
+    access = AccessVerifier.from_settings()
     public_url = os.environ.get("RENTAL_PUBLIC_URL", "http://localhost:8080").rstrip("/")
     public = urlparse(public_url)
     if public.scheme == "http" and public.hostname in ("localhost", "127.0.0.1"):
@@ -95,8 +97,14 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         path = request.url.path
         if request.method == "POST" and not _same_origin(request):
             return Response("Cross-site request blocked", status_code=403)
-        if path not in PUBLIC_PATHS and not request.session.get("auth"):
-            return RedirectResponse("/login", status_code=303)
+        if path not in PUBLIC_PATHS:
+            # In a thread: the first request, and any after Cloudflare rotates its keys,
+            # fetches the team's public keys.
+            email = await asyncio.to_thread(access.email, request.headers.get(JWT_HEADER, ""))
+            if not email:
+                return PlainTextResponse(f"Not signed in. Open {public_url}: Cloudflare Access "
+                                         "signs you in there.", status_code=401)
+            request.state.user = email
         response = await call_next(request)
         # A file shown in the browser's viewer sets its own policy (see download()).
         response.headers.setdefault("Content-Security-Policy", (
@@ -108,9 +116,11 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         return response
 
     # Added after `guard`, so it runs first and request.session is ready inside guard.
+    # The session cookie only carries flash messages and the pending Gmail sign-in, not who
+    # is signed in (that is the Access JWT on each request).
     # "lax", not "strict": Google sends the browser back to /oauth/gmail/callback from another
-    # site, and a strict cookie is left out of that request, so guard would answer with the
-    # login page. Lax sends the cookie only on such top-level GETs; every POST is still
+    # site, and a strict cookie is left out of that request, so the callback would not find
+    # its pending sign-in. Lax sends the cookie only on such top-level GETs; every POST is still
     # refused unless it comes from this site (_same_origin).
     # Served over HTTPS, the cookie is marked Secure, so the browser never sends it over http.
     app.add_middleware(SessionMiddleware, secret_key=session_key, same_site="lax",
@@ -119,7 +129,7 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
 
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
         flash = request.session.pop("flash", None)
-        if "chats" not in ctx and request.session.get("auth"):
+        if "chats" not in ctx:
             ctx["chats"] = sidebar_chats()
         return templates.TemplateResponse(request, name, {"flash": flash, "busy": manager.busy,
                                                           "nav": name, **ctx})
@@ -148,30 +158,9 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
         except psycopg.Error as exc:
             return None, f"Can't reach the database: {exc.__class__.__name__}"
 
-    # --- Login ------------------------------------------------------------------------------
-
-    @app.get("/login", response_class=HTMLResponse)
-    async def login_form(request: Request):
-        return page(request, "login.html")
-
-    @app.post("/login")
-    async def login(request: Request, email: str = Form(""), password_in: str = Form("", alias="password")):
-        # Compare both every time and report them together, so the page doesn't reveal
-        # whether the email or the password was wrong.
-        email_ok = hmac.compare_digest(email.strip().lower().encode(), username.encode())
-        password_ok = hmac.compare_digest(password_in.encode(), password.encode())
-        if email_ok and password_ok:
-            request.session["auth"] = True
-            request.session["user"] = username
-            return RedirectResponse("/", status_code=303)
-        await asyncio.sleep(1)  # slow down guessing
-        flash(request, "Wrong email or password.", "error")
-        return RedirectResponse("/login", status_code=303)
-
-    @app.post("/logout")
-    async def logout(request: Request):
-        request.session.clear()
-        return RedirectResponse("/login", status_code=303)
+    @app.get("/healthz", response_class=PlainTextResponse)
+    async def healthz():
+        return "ok"
 
     @app.exception_handler(psycopg.errors.UndefinedColumn)
     @app.exception_handler(psycopg.errors.UndefinedTable)
