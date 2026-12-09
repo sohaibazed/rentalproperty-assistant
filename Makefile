@@ -9,7 +9,7 @@ IN_ACCOUNT := --account $(ACCOUNT)
 
 .PHONY: setup test lint gmail-auth sync-email sync-email-dry tax-report generate-lease research-rent \
         tax-protest reference-sql import-document backup restore-backup \
-        create-account add-member move-to-accounts init-env env-file tls-cert up down logs
+        create-account add-member seed-demo move-to-accounts init-env env-file tls-cert up down logs
 
 setup:  ## Create .venv and install dependencies
 	uv sync
@@ -64,6 +64,9 @@ create-account:  ## Add an account and its owner: make create-account NAME="Smit
 add-member:  ## Give an email a role in an account: make add-member EMAIL=you@example.com ROLE=owner [ACCOUNT=1] [ADMIN=1]
 	@test -n "$(EMAIL)" -a -n "$(ROLE)" || { echo "Usage: make add-member EMAIL=you@example.com ROLE=owner|editor|viewer [ACCOUNT=1] [ADMIN=1]"; exit 1; }
 	$(PY) add-member $(IN_ACCOUNT) --email "$(EMAIL)" --role "$(ROLE)" $(if $(ADMIN),--admin)
+
+seed-demo:  ## Fill an empty account with made-up data: make seed-demo ACCOUNT=2
+	$(PY) seed-demo $(IN_ACCOUNT)
 
 move-to-accounts:  ## One time: move artifacts/, reference/ and memory/memory.md into account 1
 	$(PY) move-to-accounts $(IN_ACCOUNT)

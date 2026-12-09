@@ -18,6 +18,7 @@ from rental_agent import (
     backup,
     categories,
     db,
+    demo,
     doc_import,
     envfile,
     gmail,
@@ -115,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     mem.add_argument("--admin", action="store_true",
                      help="also make them the platform admin (Settings and Prompts pages)")
 
+    sub.add_parser("seed-demo", parents=[account],
+                   help="fill an empty account with made-up demo data")
+
     sub.add_parser("move-to-accounts", parents=[account],
                    help="one time: move artifacts/, reference/ and memory.md into the account")
 
@@ -156,6 +160,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "move-to-accounts":
         return _move_to_accounts(settings.db_url, args.account)
+
+    if args.command == "seed-demo":
+        with db.connect(settings.db_url) as conn:
+            try:
+                demo.seed(conn, date.today())
+            except ValueError as exc:
+                print(f"Not seeded: {exc}", file=sys.stderr)
+                return 1
+        print(f"Added the demo property, lease, payments and reminders to account {args.account}.")
+        return 0
 
     if args.command in runner.JOBS:
         try:

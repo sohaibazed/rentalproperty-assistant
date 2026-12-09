@@ -263,6 +263,9 @@ account's id (1 for the first). Reload the app: you are in.
 - **Another landlord:** `make create-account NAME="Smith rentals" OWNER=smith@example.com`, then
   add their email to the Access policy. They see an empty account and nothing of yours. Someone
   in several accounts picks one at the bottom of the sidebar.
+- **A demo account:** `make create-account NAME="Demo rentals" OWNER=you@example.com`, then
+  `make seed-demo ACCOUNT=<its id>`. It adds a made-up house, LLC, tenants, lease and the
+  payments since, dated from today. It refuses an account that already has a property.
 - **Commands** that work on an account's data take `ACCOUNT=<id>` (default 1), for example
   `make tax-report ACCOUNT=2`.
 
