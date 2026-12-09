@@ -16,7 +16,10 @@ services:
     ports:
       - "127.0.0.1:8080:8080"          # this Mac only; not reachable from your network
     environment:
-      RENTAL_PUBLIC_URL: https://localhost:8080
+      # The address you open the app at. Gmail's OAuth redirect URI is built from it
+      # (<this>/oauth/gmail/callback), so it must match the URI on the Google OAuth client.
+      # With the Cloudflare Tunnel, set RENTAL_PUBLIC_URL='https://<your hostname>' in the env file.
+      RENTAL_PUBLIC_URL: ${RENTAL_PUBLIC_URL:-https://localhost:8080}
       TZ: America/Chicago              # Plano, TX: the scheduler's "today"
       # Every Claude call, tool call and job run is sent to Langfuse, which runs as its own
       # stack on this Mac (SETUP.md, Traces). The project's two API keys are in the env file.

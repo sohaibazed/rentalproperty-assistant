@@ -169,8 +169,17 @@ dashboard under **Zero Trust** (the free plan is enough).
    code; after that, sign in to the app as usual. From a browser that is not signed in to
    Access, check that you get Cloudflare's page and not the app's login page.
 
-**Connect Gmail** in Settings only works from `https://localhost:8080`, because Google sends
-the browser back to that address. To turn phone access off, put `# ` back in front of the
+**Connect Gmail** sends Google one return address, built from `RENTAL_PUBLIC_URL`
+(`https://localhost:8080` by default). To connect Gmail through the tunnel, add this line to
+the env file with your hostname, run `make up`, and use
+`https://<your hostname>/oauth/gmail/callback` as the redirect URI in section 5.3:
+
+```
+RENTAL_PUBLIC_URL='https://rental.example.com'
+```
+
+Then click **Connect Gmail** from that hostname, not from localhost: Google sends the browser
+back there, and only a browser signed in at that hostname gets through. To turn phone access off, put `# ` back in front of the
 two lines in the env file, run `make up` and `docker rm -f rental-agent-cloudflared`, and
 delete the tunnel in the dashboard.
 
@@ -299,8 +308,9 @@ stay in Testing, click **Reconnect Gmail** in Settings once a week.
    https://localhost:8080/oauth/gmail/callback
    ```
 
-   If you created the client when the app used `http://`, add this `https://` address to the
-   same client. The Settings page shows the address the app sends.
+   If you set `RENTAL_PUBLIC_URL` for the Cloudflare Tunnel (section 2), use
+   `https://<your hostname>/oauth/gmail/callback` instead. The Settings page shows the
+   address the app sends; it must match this one exactly.
 
 4. Click **Create**, then **Download JSON**.
 
