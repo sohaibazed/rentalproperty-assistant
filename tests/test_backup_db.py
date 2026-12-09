@@ -16,7 +16,8 @@ DB = os.environ.get("TEST_DATABASE_URL")
 ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (DB and ADMIN), reason="no test database configured")
 TODAY = date(2026, 11, 18)
-TABLES = ("llcs, properties, tenants, leases, lease_tenants, rent_payments, expenses, "
+TABLES = ("accounts, users, memberships, gmail_connections, "
+          "llcs, properties, tenants, leases, lease_tenants, rent_payments, expenses, "
           "rent_research, tax_protests, email_ingest_log, sync_runs, job_runs, claude_usage, "
           "chats, chat_messages, reference_documents, move_outs, deposit_deductions, "
           "expense_categories, mortgage_payments, reminders")
@@ -37,6 +38,7 @@ def snapshot() -> dict[str, list]:
 @pytest.fixture
 def seeded(tmp_path):
     admin(f"truncate {TABLES} restart identity cascade",
+          "insert into accounts (name) values ('Test')",   # account 1, the session's default
           "insert into properties (address, city, zip) values ('12 Oak St', 'Plano', '75024')",
           "insert into tenants (full_name) values ('Ann Lee'), ('Bo, \"Jr\" Lee')",
           "insert into leases (property_id, start_date, end_date, monthly_rent) "
@@ -66,7 +68,7 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
     made = backup.create(DB, artifacts, memory, TODAY)
     before = snapshot()
     assert made.path == artifacts / "backups/rental-backup-2026-11-18.zip"
-    assert (made.tables, made.files) == (21, 2)
+    assert (made.tables, made.files) == (25, 2)
     with zipfile.ZipFile(made.path) as zf:
         assert not [n for n in zf.namelist() if "backups/" in n]    # never backs up itself
 
@@ -75,7 +77,7 @@ def test_round_trip_restores_every_row_and_file(seeded, tmp_path):
     result = backup.restore(made.path, ADMIN, new_artifacts, new_memory)
 
     assert snapshot() == before
-    assert (result.tables, result.written) == (21, 2)
+    assert (result.tables, result.written) == (25, 2)
     assert (new_artifacts / "2027/lease.pdf").read_bytes() == b"%PDF signed"
     assert (new_memory / "memory.md").read_text() == "- my rule\n"
     # ID counters continue after the restored rows, as the app's own role.

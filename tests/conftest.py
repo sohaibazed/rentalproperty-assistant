@@ -1,5 +1,8 @@
 """Shared test setup."""
 
+import os
+
+import psycopg
 import pytest
 
 from rental_agent.web import auth
@@ -22,3 +25,24 @@ def cloudflare_access(monkeypatch):
     monkeypatch.setenv("CF_ACCESS_TEAM_DOMAIN", access.TEAM)
     monkeypatch.setenv("CF_ACCESS_AUD", access.AUD)
     monkeypatch.setattr(auth, "PyJWKClient", access.FakeKeys)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def test_database_account():
+    """Give the test database an account 1 and make it every session's default account.
+
+    Rows belong to the account in the session setting app.account_id (supabase/schema.sql).
+    The app doesn't set it yet, so the database tests run as account 1. Does nothing without
+    a test database.
+    """
+    admin = os.environ.get("TEST_ADMIN_DATABASE_URL")
+    if not admin:
+        return
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute("""do $$ begin
+                          execute format('alter database %I set app.account_id = 1',
+                                         current_database());
+                        end $$""")
+        conn.execute("insert into accounts (id, name) values (1, 'Test') on conflict do nothing")
+        conn.execute("select setval(pg_get_serial_sequence('accounts', 'id'), "
+                     "(select max(id) from accounts))")
