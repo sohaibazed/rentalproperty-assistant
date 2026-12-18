@@ -24,6 +24,7 @@ ADMIN = os.environ.get("TEST_ADMIN_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (DB and ADMIN), reason="no test database configured")
 ORIGIN = {"origin": "http://testserver"}
 JPEG = b"\xff\xd8\xff\xe0 fake receipt"
+SEEN: list[dict] = []           # what each turn was given: all that would be sent to Claude
 
 
 @pytest.fixture
@@ -41,6 +42,7 @@ def client(tmp_path, monkeypatch):
     store.set("RENTAL_DB_URL", DB)
 
     async def fake_turn(settings, *, model, text, files, session_id, history, on_text, on_status):
+        SEEN.append({"text": text, "files": files, "history": history})
         on_status("Checking your records")
         on_text("I read the receipt")
         if "receipt" in text:
@@ -85,6 +87,25 @@ def _wait_reply(client, url):
             return page
         time.sleep(0.05)
     raise AssertionError("no reply")
+
+
+def test_private_numbers_are_masked_before_the_turn(client, tmp_path):
+    r = client.post("/chat/send", headers=ORIGIN,
+                    data={"message": "Tenant SSN is 536-90-4399", "model": "claude-sonnet-5-5"},
+                    files=[("files", ("export.csv", b"Account Number,Amount\n000123456789,54.20\n",
+                                      "text/csv"))])
+    page = _wait_reply(client, r.url.path)
+    assert SEEN[-1]["text"] == "Tenant SSN is [SSN]"
+    (rel, sent), = SEEN[-1]["files"]
+    assert sent == "Account Number,Amount\n[ACCOUNT ending 6789],54.20\n"
+    # The original stays on this machine; the masked copy beside it is what the owner can open.
+    folder = tmp_path / "artifacts" / "account-1"
+    assert b"000123456789" in (folder / rel).read_bytes()
+    assert client.get(f"/files/{rel}.masked.txt").text == sent
+    assert "Sent as masked text · 1 account number masked" in page and "536-90-4399" not in page
+    with psycopg.connect(ADMIN) as conn:
+        assert conn.execute("select content from chat_messages where role = 'user'").fetchone() == \
+            ("Tenant SSN is [SSN]",)
 
 
 def test_receipt_to_saved_expense(client, tmp_path):

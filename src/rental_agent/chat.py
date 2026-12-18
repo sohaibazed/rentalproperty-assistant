@@ -11,10 +11,10 @@ Tools:
 - propose_expense / propose_job / propose_memory / propose_document_import /
   propose_correction / propose_property_update, which only record a *proposal*. The web app
   shows each as a card; nothing is saved, changed, run or remembered until the owner clicks.
-Attachments are sent to the model as content blocks; the agent has no file or shell tools.
+Attachments are read and masked on this machine (pii.masked_file) and sent as text only: a
+picture or a PDF never leaves it. The agent has no file or shell tools.
 """
 
-import base64
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -42,8 +42,10 @@ from rental_agent import (
     corrections,
     db,
     doc_import,
+    local_text,
     memory,
     move_out,
+    pii,
     prompts,
     property_facts,
     runner,
@@ -56,10 +58,7 @@ from rental_agent.config import MODELS, Settings, data_dir
 PLUGIN_DIR = Path(__file__).resolve().parents[2] / "agent-plugin"
 SKILLS = ["rental:import-document", "rental:import-statement"]
 
-IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-               ".gif": "image/gif", ".webp": "image/webp"}
-TEXT_TYPES = {".txt", ".csv", ".md", ".ofx", ".qfx"}  # OFX/QFX: bank exports
-UPLOAD_TYPES = set(IMAGE_TYPES) | TEXT_TYPES | {".pdf"}
+UPLOAD_TYPES = local_text.IMAGE_TYPES | local_text.TEXT_TYPES | {".pdf"}
 MAGIC = {".pdf": [b"%PDF"], ".png": [b"\x89PNG"], ".jpg": [b"\xff\xd8\xff"],
          ".jpeg": [b"\xff\xd8\xff"], ".gif": [b"GIF8"], ".webp": [b"RIFF"]}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -97,7 +96,8 @@ class TurnResult:
 
 
 def _rows(rows: Any) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": json.dumps(rows, default=str)}]}
+    # Masked like everything else that is sent: a row may be older than the masking.
+    return {"content": [{"type": "text", "text": pii.mask(json.dumps(rows, default=str))}]}
 
 
 def _err(message: str) -> dict[str, Any]:
@@ -215,7 +215,7 @@ def make_tools(settings: Settings, proposals: list[dict[str, Any]], attachments:
             return _err("No document with that path; call list_reference_documents.")
         return {"content": [{"type": "text", "text":
                 f"<document path=\"{doc['path']}\" title=\"{doc['title']}\">\n"
-                f"{doc['content']}\n</document>"}]}
+                f"{pii.mask(doc['content'])}\n</document>"}]}
 
     @tool("propose_expense", "Show the owner an expense card to confirm (e.g. from a receipt). "
           "Does not save anything.", {
@@ -452,21 +452,23 @@ def system_prompt(settings: Settings) -> str:
                                                 properties=listing) + memory.prompt_section(settings.db_url)
 
 
-def content_blocks(text: str, files: list[tuple[str, Path]]) -> list[dict[str, Any]]:
-    """files: (relative path shown to the model, absolute path)."""
-    blocks: list[dict[str, Any]] = []
-    for rel, path in files:
-        ext = path.suffix.lower()
-        if ext in IMAGE_TYPES:
-            blocks.append({"type": "image", "source": {"type": "base64", "media_type": IMAGE_TYPES[ext],
-                           "data": base64.b64encode(path.read_bytes()).decode()}})
-        elif ext == ".pdf":
-            blocks.append({"type": "document", "source": {"type": "base64",
-                           "media_type": "application/pdf",
-                           "data": base64.b64encode(path.read_bytes()).decode()}, "title": rel})
-        else:
-            blocks.append({"type": "text", "text": f"<attachment name=\"{rel}\">\n"
-                           f"{path.read_text(errors='replace')}\n</attachment>"})
+def attachment_text(path: Path) -> str:
+    """All of an attached file that the model is sent: its text, read and masked on this
+    machine. A file that can't be read is not sent; the model gets the reason instead."""
+    try:
+        return pii.masked_file(path)
+    except local_text.Unreadable as exc:
+        return (f"[Not sent. This file could not be read on the owner's computer: {exc}. "
+                "Nothing from it was uploaded. Tell the owner, and ask for a clearer copy or "
+                "for the details typed in the chat.]")
+
+
+def content_blocks(text: str, files: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """files: (relative path shown to the model, attachment_text of the file). Text blocks
+    only: no picture and no PDF is sent."""
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": f"<attachment name=\"{rel}\">\n{body}\n</attachment>"}
+        for rel, body in files]
     names = "\n".join(f"- {rel}" for rel, _ in files)
     note = f"\n\n[Attached files (use these paths as `receipt`):\n{names}]" if files else ""
     blocks.append({"type": "text", "text": (text or "(no message)") + note})
@@ -483,14 +485,15 @@ async def run_turn(
     *,
     model: str,
     text: str,
-    files: list[tuple[str, Path]],
+    files: list[tuple[str, str]],
     session_id: str | None,
     history: str,
     on_text: Callable[[str], None],
     on_status: Callable[[str], None],
 ) -> TurnResult:
     """Run one turn. Resumes the SDK session when possible; otherwise starts fresh with the
-    saved history as context."""
+    saved history as context. `text`, `history` and `files` (see content_blocks) are already
+    masked: this function sends what it is given."""
     if model not in MODELS:
         raise ValueError(f"Unknown model {model}")
     proposals: list[dict[str, Any]] = []

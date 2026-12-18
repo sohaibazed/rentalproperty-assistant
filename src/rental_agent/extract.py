@@ -8,7 +8,7 @@ from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 
-from rental_agent import db, memory, prompts
+from rental_agent import db, memory, pii, prompts
 from rental_agent.db import Property
 from rental_agent.gmail import EmailMessage
 
@@ -47,8 +47,9 @@ def _format_properties(properties: list[Property]) -> str:
 
 
 def _format_email(msg: EmailMessage) -> str:
+    """All of the email that the model is sent, with private numbers masked."""
     attachment_names = ", ".join(a.filename for a in msg.attachments) or "none"
-    return (
+    return pii.mask(
         "<email>\n"
         f"From: {msg.sender}\n"
         f"Subject: {msg.subject}\n"

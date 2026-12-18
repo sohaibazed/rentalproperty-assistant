@@ -63,7 +63,8 @@ SWITCH_ACCOUNT = "/account"   # the one POST a viewer may send
 OAUTH_TTL_SECONDS = 600
 RECENT_RUNS = 10     # runs listed on the Jobs page before "Show all runs"
 ALL_RUNS = 200
-INLINE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
+# ".txt": the masked copy of an attachment (pii.masked_file), shown as plain text.
+INLINE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt"}
 
 
 def create_app(store: SecretStore | None = None, manager: JobManager | None = None,
@@ -513,7 +514,7 @@ def create_app(store: SecretStore | None = None, manager: JobManager | None = No
     @app.get("/files/{path:path}")
     async def download(path: str):
         file = _artifact(path)
-        # PDFs and images open in the browser's viewer; anything else downloads. The pages'
+        # PDFs, images and text open in the browser's viewer; anything else downloads. The pages'
         # default-src 'none' policy would stop Chrome's PDF viewer, so these files only forbid
         # being embedded in other sites.
         if file.suffix.lower() in INLINE_SUFFIXES:

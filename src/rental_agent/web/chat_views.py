@@ -23,6 +23,7 @@ from rental_agent import (
     doc_import,
     memory,
     move_out,
+    pii,
     prompts,
     property_facts,
     runner,
@@ -35,12 +36,14 @@ from rental_agent.web.secrets import SecretStore
 
 MAX_FILES = 5
 HISTORY_MESSAGES = 20
+THINKING = "Thinking"
+MASKING = "Masking private numbers on your Mac"
 
 
 @dataclass
 class LiveTurn:
     text: str = ""
-    status: str = "Thinking"
+    status: str = THINKING
     done: bool = False
 
 
@@ -77,8 +80,15 @@ class ChatManager:
             # to_thread copies this context, so the turn's Claude calls land under this span,
             # and every turn of one chat is grouped as one session in Langfuse.
             with tracing.span("chat turn", input=text, session=f"chat-{chat_id}") as current:
+                # Each file is read and masked here, before the turn: only that text is sent.
+                # A scanned page takes a second or two of OCR.
+                if files:
+                    live.status = MASKING
+                masked = [(rel, await asyncio.to_thread(chat.attachment_text, path))
+                          for rel, path in files]
+                live.status = THINKING
                 result = await asyncio.to_thread(asyncio.run, self.turn_fn(
-                    settings, model=model, text=text, files=files, session_id=session_id,
+                    settings, model=model, text=text, files=masked, session_id=session_id,
                     history=history,
                     on_text=lambda t: setattr(live, "text", t),
                     on_status=lambda s: setattr(live, "status", s)))
@@ -114,6 +124,16 @@ def _history(messages: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
+def _attachment(rel: str) -> dict[str, str | None]:
+    """An attachment as the chat page shows it. Once the file has been sent, `masked` is the
+    path of the masked text that was sent in its place, and `summary` says what was masked."""
+    copy = pii.masked_copy(artifacts_dir() / rel)
+    sent = copy.is_file()
+    return {"path": rel, "name": rel.split("/")[-1],
+            "masked": rel + pii.MASKED_SUFFIX if sent else None,
+            "summary": pii.summary(copy.read_text()) if sent else None}
+
+
 def _safe_name(name: str) -> str:
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(name).stem).strip("-.")[:60] or "file"
     return stem + Path(name).suffix.lower()
@@ -146,6 +166,7 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                     messages = db.chat_messages(conn, chat_id)
         for m in messages:
             m["html"] = render_markdown(m["content"]) if m["role"] == "assistant" else None
+            m["files"] = [_attachment(rel) for rel in m["attachments"] or []]
         return page(request, "chat.html", chat=current, messages=messages, chats=chat_list,
                     search=search or "", db_error=db_error, models=chat.MODELS,
                     model=(current or {}).get("model") or load_default_models().chat,
@@ -165,7 +186,9 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
     @app.post("/chat/send")
     async def send(request: Request):
         form = await request.form()
-        text = str(form.get("message") or "").strip()
+        # Masked before it is stored, so the database, the history and the traces never
+        # hold a private number that the owner typed.
+        text = await asyncio.to_thread(pii.mask, str(form.get("message") or "").strip())
         model = str(form.get("model") or load_default_models().chat)
         chat_id = int(form["chat_id"]) if form.get("chat_id") else None
         uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
@@ -216,8 +239,10 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
                 files.append((str(path.relative_to(artifacts_dir())), path))
             db.add_chat_message(conn, chat_id, "user", text, attachments=[r for r, _ in files])
             conn.commit()
+        # Messages saved before masking existed are masked here.
         await chats.start(chat_id, request.state.account_id, model=model, text=text, files=files,
-                          session_id=current.get("sdk_session_id"), history=_history(earlier))
+                          session_id=current.get("sdk_session_id"),
+                          history=pii.mask(_history(earlier)))
         return RedirectResponse(f"/c/{chat_id}", status_code=303)
 
     @app.get("/c/{chat_id}/events")

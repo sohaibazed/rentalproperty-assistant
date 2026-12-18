@@ -39,14 +39,18 @@ def test_check_upload():
         chat.check_upload("big.txt", b"x" * (chat.MAX_UPLOAD_BYTES + 1))
 
 
-def test_content_blocks(tmp_path):
-    img, pdf, txt = tmp_path / "a.png", tmp_path / "b.pdf", tmp_path / "c.csv"
-    img.write_bytes(b"\x89PNGxx")
-    pdf.write_bytes(b"%PDF-1")
-    txt.write_text("a,b")
-    blocks = chat.content_blocks("Add this", [("u/a.png", img), ("u/b.pdf", pdf), ("u/c.csv", txt)])
-    assert [b["type"] for b in blocks] == ["image", "document", "text", "text"]
-    assert "u/a.png" in blocks[-1]["text"] and blocks[-1]["text"].startswith("Add this")
+def test_content_blocks_send_masked_text_only(tmp_path):
+    pdf, txt = tmp_path / "b.pdf", tmp_path / "c.csv"
+    pdf.write_bytes(b"%PDF-1")                       # damaged: cannot be read, so it is not sent
+    txt.write_text("Account Number,Amount\n000123456789,54.20")
+    files = [(f"u/{path.name}", chat.attachment_text(path)) for path in (pdf, txt)]
+    blocks = chat.content_blocks("Add this", files)
+    assert [b["type"] for b in blocks] == ["text", "text", "text"]     # no picture, no PDF
+    assert blocks[0]["text"].startswith('<attachment name="u/b.pdf">\n[Not sent.')
+    assert blocks[1]["text"] == ('<attachment name="u/c.csv">\nAccount Number,Amount\n'
+                                 '[ACCOUNT ending 6789],54.20\n</attachment>')
+    assert "u/b.pdf" in blocks[-1]["text"] and blocks[-1]["text"].startswith("Add this")
+    assert "000123456789" not in str(blocks)
 
 
 def _tools(tmp_path, attachments=frozenset()):

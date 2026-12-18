@@ -443,7 +443,8 @@ folder, `reference/account-1/` (for example `reference/account-1/leases/` and
 `reference/account-1/supabase-documents.sql` into the SQL Editor. This stores only the
 documents' text for questions; it does not create LLC, property or lease records. For a
 scanned PDF with no text, put a transcription next to it as a `.md` file with the same name.
-`reference/tenant-screening/` is never included, and SSNs are redacted.
+`reference/tenant-screening/` is never included, and private numbers are masked (see
+[Private numbers are masked on your Mac](#private-numbers-are-masked-on-your-mac)).
 
 ## 7. Using it for your own business
 
@@ -483,6 +484,78 @@ Restart with `make up` after changing code, templates or prompts.
 | HTTPS certificate and its private key | `~/.config/rental-agent/tls/` on your Mac |
 
 `artifacts/`, `reference/` and `data/` are excluded from git and from the Docker image.
+
+### Private numbers are masked on your Mac
+
+Before a file, a chat message or an email goes to Claude, the app replaces these numbers with
+a tag. This happens on your Mac, inside the app's container.
+
+| Masked | What Claude sees |
+|---|---|
+| Social Security and taxpayer numbers (SSN, ITIN) | `[SSN]` |
+| Bank account and loan numbers | `[ACCOUNT ending 6789]` (the last four digits stay) |
+| Card numbers | `[CARD ending 1111]` |
+| Bank routing numbers | `[ROUTING NUMBER]` |
+| Driver's licence, passport and ID card numbers | `[ID NUMBER]` |
+| Dates of birth | `[DATE OF BIRTH]` |
+
+**Not masked, on purpose:** names, addresses, EINs, phone numbers, amounts and other dates.
+The imports need them.
+
+What happens to a file you attach in the chat:
+
+1. It is saved under `artifacts/` as before. The file itself is never sent to Claude.
+2. The app reads its text. A PDF with typed text is read exactly. A scan or a photo is read
+   by OCR (RapidOCR, on the CPU).
+3. The private numbers in that text are replaced (Microsoft Presidio, rules only). No model
+   decides anything, so the same text always gives the same result.
+4. The masked text is saved next to the file as `<name>.masked.txt`, and only that text is
+   sent. Under the attachment, the chat shows a **Sent as masked text** link that opens it,
+   with a count of what was masked.
+5. If the file cannot be read (a PDF with a password, a photo with no readable text), nothing
+   from it is sent. Claude is told so, and asks you for a clearer copy.
+
+The same masking runs on what you type in the chat, on the emails that the email sync reads
+(subject, body and the text of PDF attachments), on the document text stored for questions,
+and on the records that the chat reads from your database.
+
+**Check a document yourself:** `make mask FILE=path/to/1099.pdf` prints exactly the text that
+Claude would be sent. Do this with one real document of each kind before you rely on the
+masking.
+
+Limits:
+
+- A number is found by its shape (`536-90-4399`, a card number) or by a label right before
+  it or on a line above it ("Account number", "SSN", "Routing"). The rules can miss a number
+  that has neither, that is split across two lines, that OCR misread, or that is written in
+  words.
+- OCR reads less exactly than Claude did when it was sent the picture. It can join two words
+  or misread a digit. Check the amounts on the confirm card against the original. Handwriting
+  is not read, so it is not sent.
+- Web pages that Claude fetches for research are not filtered.
+- An upload still passes through the Cloudflare Tunnel on its way to your Mac.
+- Claude Code (section 6, "From Claude Code") reads files itself. The import skill tells it
+  to run `make mask` and read the masked copy. That is an instruction, not a block.
+- Chats, stored documents and traces from before this change hold what was sent then.
+
+Good to know:
+
+- The OCR models are part of the Docker image. `make up` fetches them once when it builds
+  the image (from modelscope.cn; each file is checked against the hash in the RapidOCR
+  package). The running app downloads nothing to read a file.
+- ONNX Runtime, the library that runs the OCR models, sends usage events to Microsoft unless
+  it is told not to. The app turns this off (`ORT_DISABLE_TELEMETRY=1`, set in the
+  `Dockerfile` and in `src/rental_agent/local_text.py`).
+
+**One time, after you upgrade to this version:** delete the chat's old session files. They
+hold the PDFs and pictures that earlier chats sent, and a chat that you continue sends them
+again. The files are safe to lose: the chat falls back to its saved text history.
+
+```
+rm -r ~/.config/rental-agent/data/account-*/claude ~/.config/rental-agent/data/claude
+```
+
+(The second folder is from before accounts. It is no longer used and may not be there.)
 
 ### Traces
 

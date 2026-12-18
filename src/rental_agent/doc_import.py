@@ -3,7 +3,8 @@
 The model that reads the document (the web chat, or Claude Code) fills in import_schema() by
 following the import-document skill. This module checks those facts (`validate`) and, after the
 owner confirms, saves them (`apply`): the LLC, the property, tenants and lease term, and the
-document's text for later questions. Nothing is ever deleted.
+document's text for later questions, with private numbers masked (pii.py). Nothing is ever
+deleted.
 
 A year-end document (Form 1098, property tax statement, insurance declaration) carries expense
 lines instead: the year's mortgage interest, the tax paid, the premium. `mark_existing` unticks
@@ -23,7 +24,7 @@ from typing import Any
 import psycopg
 from pypdf import PdfReader
 
-from rental_agent import categories, db
+from rental_agent import categories, db, local_text, pii
 from rental_agent.config import artifacts_dir
 
 DOC_TYPES = ["lease", "lease_extension", "llc_formation", "operating_agreement", "ein_letter",
@@ -38,8 +39,6 @@ MAX_EXPENSE_LINES = 10
 MATCH_DAYS = 366
 MAX_RENT = Decimal(100000)
 MAX_SUMMARY = 20000
-# Below this many words per page, a PDF's text layer is treated as missing (a scan).
-MIN_WORDS_PER_PAGE = 30
 
 SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 EIN = re.compile(r"^\d{2}-\d{7}$")
@@ -111,31 +110,17 @@ def import_schema(expense_categories: list[str]) -> dict[str, Any]:
 
 # --- Text helpers -------------------------------------------------------------------------
 
-def redact(text: str) -> str:
-    """Replace SSNs. EINs (12-3456789) and filing numbers are kept."""
-    return SSN.sub("[REDACTED]", text)
-
-
-def pdf_text(path: Path) -> tuple[str, int]:
-    """Text layer of a PDF with [page N] markers, and the page count."""
-    reader = PdfReader(path)
-    pages = [" ".join((page.extract_text() or "").split()) for page in reader.pages]
-    return "\n\n".join(f"[page {i}]\n{text}" for i, text in enumerate(pages, 1)), len(pages)
-
-
 def document_text(path: Path, summary: str) -> tuple[str, int | None]:
-    """What to store for a document: the summary, plus the full text when the file has a
-    usable text layer (scans don't; then the summary is all there is)."""
-    pages = None
-    body = ""
-    if path.suffix.lower() == ".pdf":
-        text, pages = pdf_text(path)
-        if len(text.split()) >= MIN_WORDS_PER_PAGE * max(pages, 1):
-            body = text
-    elif path.suffix.lower() in (".md", ".txt"):
-        body = path.read_text(errors="replace")
+    """What to store for a document, and a PDF's page count: the summary, plus the file's
+    text as it was read and masked on this machine (the same text the model was sent). A
+    file that can't be read has the summary only."""
+    try:
+        body = pii.masked_file(path)
+        pages = len(PdfReader(path).pages) if path.suffix.lower() == ".pdf" else None
+    except local_text.Unreadable:
+        body, pages = "", None
     content = summary if not body else f"{summary}\n\n---\n\nFull text:\n\n{body}"
-    return redact(content), pages
+    return pii.mask(content), pages
 
 
 # --- Validation ---------------------------------------------------------------------------
@@ -297,7 +282,7 @@ def validate(raw: dict[str, Any], expense_categories: list[str]) -> dict[str, An
     doc_type = raw.get("doc_type")
     if doc_type not in DOC_TYPES:
         raise ValueError(f"doc_type must be one of {', '.join(DOC_TYPES)}")
-    summary = redact(str(raw.get("summary") or "").strip())
+    summary = pii.mask(str(raw.get("summary") or "").strip())
     if not summary:
         raise ValueError("summary is required")
     if len(summary) > MAX_SUMMARY:

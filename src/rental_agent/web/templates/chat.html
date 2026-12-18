@@ -14,7 +14,10 @@
       {% for m in messages %}
         {% if m.role == "user" %}
           <div class="msg user" id="m{{ m.id }}"><div class="bubble">
-            {% for a in m.attachments or [] %}<a class="att" href="/files/{{ a }}">📎 {{ a.split("/")[-1] }}</a>{% endfor %}
+            {% for f in m.files %}
+              <div><a class="att" href="/files/{{ f.path }}">📎 {{ f.name }}</a>
+              {% if f.masked %}<a class="att-sent" href="/files/{{ f.masked }}" title="Open the text that was sent to Claude">Sent as masked text{% if f.summary %} · {{ f.summary }} masked{% endif %}</a>{% endif %}</div>
+            {% endfor %}
             {% if m.content %}<div class="user-text">{{ m.content }}</div>{% endif %}
           </div></div>
         {% else %}

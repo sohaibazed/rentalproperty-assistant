@@ -10,12 +10,18 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
+# ORT_DISABLE_TELEMETRY: ONNX Runtime (it runs the OCR models) sends usage events to Microsoft
+# unless this is set before it starts. Set here so that it also covers the build step below.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1 ORT_DISABLE_TELEMETRY=1
 
 WORKDIR /app
 # Dependencies first so code edits don't reinstall them.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
+# The OCR models that read scans and photos (rental_agent/local_text.py). RapidOCR fetches
+# them here, as root, and checks each against the hash in its package. The app runs non-root
+# with read-only code, so it never downloads anything when it reads a file.
+RUN /app/.venv/bin/python -c "from rapidocr import RapidOCR; RapidOCR()"
 COPY src ./src
 COPY templates ./templates
 COPY prompts ./prompts

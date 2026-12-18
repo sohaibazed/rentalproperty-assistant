@@ -153,6 +153,7 @@ code { font-size: 13px; word-break: break-all; background: var(--subtle); paddin
 .user-text { white-space: pre-wrap; word-break: break-word; }
 .att { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; border: 1px solid var(--line);
   background: #fff; border-radius: 8px; padding: 3px 8px; color: var(--text); text-decoration: none; margin-right: 6px; }
+.att-sent { font-size: 12px; color: var(--muted); }
 .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .md p { margin: 0 0 10px; } .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
 .md table { margin: 8px 0 12px; } .md pre { margin: 8px 0; }

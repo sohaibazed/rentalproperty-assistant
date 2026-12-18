@@ -22,7 +22,9 @@ from rental_agent import (
     doc_import,
     envfile,
     gmail,
+    local_text,
     memory,
+    pii,
     runner,
 )
 from rental_agent.config import (
@@ -93,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--apply", action="store_true",
                      help="save; without it, only preview what would change")
 
+    msk = sub.add_parser("mask", help="show the masked text of a file: all of it that Claude "
+                                      "is sent. Also saved beside the file as <name>.masked.txt")
+    msk.add_argument("file", type=Path, help="a PDF, picture, TXT, CSV, MD, OFX or QFX file")
+
     res = sub.add_parser("restore-backup", parents=[account],
                          help="load a backup zip into an empty database and put its files back")
     res.add_argument("file", type=Path, help="a zip from artifacts/backups/")
@@ -131,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
         gmail.authorize_interactive(gmail_client_secrets_path(), gmail_token_path())
         print(f"Saved Gmail token to {gmail_token_path()}")
         return 0
+
+    if args.command == "mask":
+        return _mask(args.file)
 
     if args.command == "restore-backup":
         return _restore_backup(args.file, args.overwrite)
@@ -290,6 +299,21 @@ def _move_to_accounts(db_url: str, account_id: int) -> int:
         if db.account_memory(conn) is None and old_memory.is_file():
             memory.write(conn, old_memory.read_text())
             print(f"Copied {old_memory} into account {account_id}'s memory.")
+    return 0
+
+
+def _mask(file: Path) -> int:
+    if not file.is_file():
+        print(f"No such file: {file}", file=sys.stderr)
+        return 1
+    try:
+        text = pii.masked_file(file)
+    except local_text.Unreadable as exc:
+        print(f"Not read, so nothing from it would be sent: {exc}", file=sys.stderr)
+        return 1
+    print(text)
+    print(f"\nMasked: {pii.summary(text) or 'nothing'}. Saved as {pii.masked_copy(file)}",
+          file=sys.stderr)
     return 0
 
 

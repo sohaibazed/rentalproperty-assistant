@@ -1,4 +1,4 @@
-"""The reference-documents SQL builder: what it includes, skips and redacts."""
+"""The reference-documents SQL builder: what it includes, skips and masks."""
 
 import importlib.util
 from pathlib import Path
@@ -9,7 +9,7 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 
-def test_collect_skips_screening_and_redacts(tmp_path):
+def test_collect_skips_screening_and_masks(tmp_path):
     (tmp_path / "tenant-screening" / "income").mkdir(parents=True)
     (tmp_path / "tenant-screening" / "income" / "notes.md").write_text("# Pay\nsecret")
     (tmp_path / "leases").mkdir()
@@ -24,7 +24,7 @@ def test_collect_skips_screening_and_redacts(tmp_path):
     assert docs["leases/scan.md"]["title"] == "Signed extension"
     assert [docs[p]["category"] for p in sorted(docs)] == ["lease", "llc", "notes"]
     text = docs["llc/ss4.md"]["content"]
-    assert "123-45-6789" not in text and "[REDACTED]" in text
+    assert "123-45-6789" not in text and "[SSN]" in text
     assert "39-1234567" in text and "806258073" in text
 
 

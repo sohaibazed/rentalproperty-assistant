@@ -8,7 +8,7 @@ ACCOUNT ?= 1
 IN_ACCOUNT := --account $(ACCOUNT)
 
 .PHONY: setup test lint gmail-auth sync-email sync-email-dry tax-report generate-lease research-rent \
-        tax-protest reference-sql import-document backup restore-backup \
+        tax-protest reference-sql import-document mask backup restore-backup \
         create-account add-member seed-demo move-to-accounts init-env env-file tls-cert up down logs
 
 setup:  ## Create .venv and install dependencies
@@ -47,6 +47,10 @@ reference-sql:  ## Build reference/account-<id>/supabase-documents.sql from an a
 import-document:  ## Preview a document import; APPLY=1 saves. FILE= and DATA= under artifacts/account-<id>/imports/
 	@test -n "$(FILE)" -a -n "$(DATA)" || { echo "Usage: make import-document FILE=artifacts/account-1/imports/x.pdf DATA=artifacts/account-1/imports/x.json [APPLY=1] [ACCOUNT=1]"; exit 1; }
 	docker exec rental-agent python -m rental_agent import-document $(IN_ACCOUNT) "/app/$(FILE)" --data "/app/$(DATA)" $(if $(APPLY),--apply)
+
+mask:  ## Show the masked text of a file, which is all of it that Claude is sent: make mask FILE=path/to/1099.pdf
+	@test -n "$(FILE)" || { echo "Usage: make mask FILE=path/to/file.pdf"; exit 1; }
+	$(PY) mask "$(FILE)"
 
 backup:  ## Back up one account's data and artifacts/ now (the scheduler does this daily)
 	docker exec rental-agent python -m rental_agent backup $(IN_ACCOUNT)

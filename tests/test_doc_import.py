@@ -52,13 +52,13 @@ def _with(base, path, value):
     return data
 
 
-def test_valid_lease_is_cleaned_and_redacted():
+def test_valid_lease_is_cleaned_and_masked():
     data = doc_import.validate(LEASE, CATS)
     lease = data["lease"]
     assert lease["address"] == "12 Oak St" and lease["state"] == "TX"
     assert lease["tenant_names"] == ["Tenant A", "Tenant B"]
     assert lease["monthly_rent"] == "2600.00" and lease["deposit"] == "2500.00"
-    assert "123-45-6789" not in data["summary"] and "[REDACTED]" in data["summary"]
+    assert "123-45-6789" not in data["summary"] and "[SSN]" in data["summary"]
 
 
 @pytest.mark.parametrize("path,value,error", [
