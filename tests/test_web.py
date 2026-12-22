@@ -314,3 +314,30 @@ def test_sidebar_is_empty_when_the_chats_table_is_missing(client, monkeypatch):
     monkeypatch.setattr(db, "chats_list", missing)
     r = client.get("/settings")
     assert r.status_code == 200 and "No chats yet." in r.text
+
+
+def test_live_chat_is_account_scoped(env, monkeypatch):
+    from contextlib import nullcontext
+
+    from rental_agent.web.chat_views import ChatManager, LiveTurn
+
+    chats = ChatManager(SecretStore.from_env())
+    chats.live[2, 42] = LiveTurn(text="private reply")
+    assert chats.busy(2, 42)
+    assert not chats.busy(1, 42)
+    members = {**PEOPLE, EDITOR: db.Member(2, EDITOR, False, {2: ("Other", "editor")})}
+    app = create_app(chats=chats, members=members.get)
+    with TestClient(app) as client:
+        headers = as_user(client, VIEWER)
+        url = "/c/42/events"
+        assert client.get(url, headers=headers).status_code == 503
+        monkeypatch.setenv("RENTAL_DB_URL", "postgresql://unused")
+        monkeypatch.setattr(db, "connect", lambda url: nullcontext(db.current_account.get()))
+        monkeypatch.setattr(db, "chat", lambda account, cid: {"id": cid} if account.enter_result == 2 else None)
+        denied = client.get(url, headers=headers)
+        assert denied.status_code == 404
+        assert "private reply" not in denied.text
+        # A visible chat with no live turn should close immediately.
+        chats.live.clear()
+        editor = as_user(client, EDITOR)
+        assert "event: done" in client.get(url, headers=editor).text
