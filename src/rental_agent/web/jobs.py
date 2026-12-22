@@ -26,8 +26,10 @@ RunFn = Callable[[str, dict[str, Any], Settings], Awaitable[runner.Outcome]]
 
 
 class _Capture(logging.Handler):
-    def __init__(self) -> None:
+    def __init__(self, account_id: int, run_id: int) -> None:
         super().__init__(logging.INFO)
+        self.addFilter(lambda record: (db.current_account.get(None),
+                                       db.current_job_run.get()) == (account_id, run_id))
         self.lines: list[str] = []
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
 
@@ -80,7 +82,7 @@ class JobManager:
 
     async def _run(self, run_id: int, job: str, params: dict[str, Any], settings: Settings,
                    lock: asyncio.Lock) -> None:
-        capture = _Capture()
+        capture = _Capture(db.current_account.get(), run_id)
         root = logging.getLogger()
         root.addHandler(capture)
         # This task has its own context, and to_thread copies it into the job's thread, so
