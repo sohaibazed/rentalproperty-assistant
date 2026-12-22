@@ -273,8 +273,7 @@ def masked_file(path: Path) -> str:
     is kept beside the file as <name>.masked.txt: it is all of the file that Claude is sent,
     and the owner can open it to check. Raises local_text.Unreadable."""
     copy = masked_copy(path)
-    if copy.exists() and copy.stat().st_mtime >= path.stat().st_mtime:
-        return copy.read_text()
+    # Sidecars are for inspection only, never trusted as model input.
     text = mask(local_text.read(path))
     copy.write_text(text)
     return text

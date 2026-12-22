@@ -123,14 +123,15 @@ def test_summary_counts_the_tags():
     assert pii.summary("Rent $2,500.00") == ""
 
 
-def test_masked_file_keeps_a_copy_and_reuses_it(tmp_path, monkeypatch):
+def test_masked_file_never_trusts_existing_copy(tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("Tenant SSN 536-90-4399")
     assert pii.masked_file(note) == "Tenant SSN [SSN]"
     copy = pii.masked_copy(note)
     assert copy.name == "note.txt.masked.txt" and copy.read_text() == "Tenant SSN [SSN]"
-    monkeypatch.setattr(local_text, "read", lambda path: pytest.fail("read the file again"))
+    copy.write_text("Tenant SSN 536-90-4399")
     assert pii.masked_file(note) == "Tenant SSN [SSN]"
+    assert copy.read_text() == "Tenant SSN [SSN]"
 
 
 def test_a_file_that_cannot_be_read_is_not_sent(tmp_path):

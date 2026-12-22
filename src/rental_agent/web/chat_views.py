@@ -5,6 +5,7 @@ import asyncio
 import contextvars
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -234,7 +235,7 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             files: list[tuple[str, Path]] = []
             for name, data in blobs:
-                path = folder / f"{stamp}-{_safe_name(name)}"
+                path = folder / f"{stamp}-{uuid.uuid4().hex}-{_safe_name(name)}"
                 path.write_bytes(data)
                 files.append((str(path.relative_to(artifacts_dir())), path))
             db.add_chat_message(conn, chat_id, "user", text, attachments=[r for r, _ in files])
