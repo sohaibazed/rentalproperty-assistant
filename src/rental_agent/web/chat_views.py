@@ -53,18 +53,18 @@ class ChatManager:
     def __init__(self, store: SecretStore, turn_fn=chat.run_turn):
         self.store = store
         self.turn_fn = turn_fn
-        self.live: dict[int, LiveTurn] = {}
+        self.live: dict[tuple[int, int], LiveTurn] = {}
         self.tasks: set[asyncio.Task] = set()
 
-    def busy(self, chat_id: int) -> bool:
-        return chat_id in self.live
+    def busy(self, account_id: int, chat_id: int) -> bool:
+        return (account_id, chat_id) in self.live
 
     async def start(self, chat_id: int, account_id: int, *, model: str, text: str,
                     files: list[tuple[str, Path]], session_id: str | None, history: str) -> None:
-        if self.busy(chat_id):
+        if self.busy(account_id, chat_id):
             raise RuntimeError("Still answering the last message in this chat.")
         live = LiveTurn()
-        self.live[chat_id] = live
+        self.live[account_id, chat_id] = live
         # The turn's tools read and write the account of the chat, whatever happens meanwhile.
         context = contextvars.copy_context()
         context.run(db.current_account.set, account_id)
@@ -105,7 +105,7 @@ class ChatManager:
                 db.update_chat(conn, chat_id, model=model, sdk_session_id=result.session_id)
         finally:
             live.done = True
-            self.live.pop(chat_id, None)
+            self.live.pop((db.current_account.get(), chat_id), None)
 
 
 def _friendly(error: str) -> str:
@@ -170,7 +170,8 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
         return page(request, "chat.html", chat=current, messages=messages, chats=chat_list,
                     search=search or "", db_error=db_error, models=chat.MODELS,
                     model=(current or {}).get("model") or load_default_models().chat,
-                    live=chats.busy(chat_id) if chat_id else False, properties=properties,
+                    live=chats.busy(request.state.account_id, chat_id) if chat_id else False,
+                    properties=properties,
                     categories=expense_categories, memory_rules=memory_rules,
                     attention_count=attention_count,
                     accept=",".join(sorted(chat.UPLOAD_TYPES)))
@@ -210,7 +211,7 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
         except ValueError as exc:
             flash(request, str(exc), "error")
             return RedirectResponse(back, status_code=303)
-        if chat_id is not None and chats.busy(chat_id):
+        if chat_id is not None and chats.busy(request.state.account_id, chat_id):
             flash(request, "Still answering the last message.", "error")
             return RedirectResponse(back, status_code=303)
 
@@ -246,11 +247,20 @@ def register(app: FastAPI, *, store: SecretStore, jobs: JobManager, chats: ChatM
         return RedirectResponse(f"/c/{chat_id}", status_code=303)
 
     @app.get("/c/{chat_id}/events")
-    async def events(chat_id: int):
+    async def events(request: Request, chat_id: int):
+        # Authorize through account-scoped RLS before opening the stream.
+        conn, _ = connect()
+        if not conn:
+            raise HTTPException(503)
+        with conn:
+            if not db.chat(conn, chat_id):
+                raise HTTPException(404)
+        key = (request.state.account_id, chat_id)
+
         async def stream():
             last = None
             for _ in range(2400):                        # give up after ~10 minutes
-                live = chats.live.get(chat_id)
+                live = chats.live.get(key)
                 if live is None or live.done:
                     yield "event: done\ndata: {}\n\n"
                     return
