@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import psycopg
 import psycopg.rows
+from psycopg.types.json import Jsonb
 
 log = logging.getLogger(__name__)
 
@@ -242,6 +243,34 @@ def log_ingested(conn: psycopg.Connection, message_id: str, outcome: str) -> Non
         "on conflict (message_id) do nothing",
         (message_id, outcome),
     )
+
+
+def stage_email(conn: psycopg.Connection, message_id: str, proposal: dict) -> None:
+    conn.execute(
+        """insert into email_ingest_log (message_id, outcome, proposal)
+           values (%s, 'pending', %s) on conflict (message_id) do nothing""",
+        (message_id, Jsonb(proposal)),
+    )
+
+
+def pending_emails(conn: psycopg.Connection) -> list[dict]:
+    return _dicts(conn, """select message_id, proposal from email_ingest_log
+                           where outcome = 'pending' order by processed_at, message_id""")
+
+
+def lock_pending_email(conn: psycopg.Connection, message_id: str) -> dict | None:
+    rows = _dicts(conn, """select proposal from email_ingest_log
+                           where message_id = %s and outcome = 'pending' for update""",
+                  (message_id,))
+    return rows[0]["proposal"] if rows else None
+
+
+def resolve_pending_email(conn: psycopg.Connection, message_id: str, outcome: str,
+                          reviewer: str) -> None:
+    conn.execute("""update email_ingest_log
+                   set outcome = %s, reviewed_at = now(), reviewed_by = %s
+                   where message_id = %s and outcome = 'pending'""",
+                 (outcome, reviewer, message_id))
 
 
 # --- Year-end reporting -------------------------------------------------------------------
@@ -767,7 +796,8 @@ def year_totals(conn: psycopg.Connection, year: int) -> dict:
          where extract(year from spent_on) = %s and removed_at is null) as expenses,
         (select count(*) from rent_payments where needs_review and removed_at is null) +
         (select count(*) from expenses where needs_review and removed_at is null) +
-        (select count(*) from mortgage_payments where needs_review and removed_at is null)
+        (select count(*) from mortgage_payments where needs_review and removed_at is null) +
+        (select count(*) from email_ingest_log where outcome = 'pending')
           as needs_review""", (year, year))
     return row[0]
 
@@ -782,7 +812,8 @@ def review_count(conn: psycopg.Connection) -> int:
         """select (select count(*) from rent_payments where needs_review and removed_at is null)
                 + (select count(*) from expenses where needs_review and removed_at is null)
                 + (select count(*) from mortgage_payments
-                   where needs_review and removed_at is null)"""
+                   where needs_review and removed_at is null)
+                + (select count(*) from email_ingest_log where outcome = 'pending')"""
     ).fetchone()[0]
 
 

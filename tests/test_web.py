@@ -314,3 +314,54 @@ def test_sidebar_is_empty_when_the_chats_table_is_missing(client, monkeypatch):
     monkeypatch.setattr(db, "chats_list", missing)
     r = client.get("/settings")
     assert r.status_code == 200 and "No chats yet." in r.text
+
+
+def test_email_review_requires_editor_and_same_origin(people, monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    from rental_agent import email_review
+
+    monkeypatch.setenv("RENTAL_DB_URL", "postgresql://unused")
+    conn = MagicMock()
+    monkeypatch.setattr(db, "connect", lambda _: conn)
+    resolve = Mock()
+    monkeypatch.setattr(email_review, "resolve", resolve)
+    data = {"message_id": "id", "action": "approve"}
+    assert people.post("/review/email", data=data, headers=as_user(people, VIEWER),
+                       follow_redirects=False).status_code == 403
+    assert people.post("/review/email", data=data, headers=access.headers(EDITOR),
+                       follow_redirects=False).status_code == 403
+    resolve.assert_not_called()
+    assert people.post("/review/email", data=data, headers=as_user(people, EDITOR),
+                       follow_redirects=False).status_code == 303
+    assert resolve.call_args.args[1:3] == ("id", "approve")
+    assert resolve.call_args.args[4] == EDITOR
+    conn.commit.assert_called_once()
+    resolve.side_effect = email_review.MissingProposal("not found")
+    assert people.post("/review/email", data=data, headers=as_user(people, EDITOR),
+                       follow_redirects=False).status_code == 404
+
+
+def test_pending_email_review_escapes_untrusted_evidence(client, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from rental_agent import categories
+
+    monkeypatch.setenv("RENTAL_DB_URL", "postgresql://unused")
+    monkeypatch.setattr(db, "connect", lambda _: MagicMock())
+    for name in ("rent_payments_to_review", "expenses_to_review", "mortgage_payments_to_review",
+                 "properties_list", "chats_list"):
+        monkeypatch.setattr(db, name, lambda conn: [])
+    monkeypatch.setattr(categories, "load", lambda conn: ["repairs"])
+    monkeypatch.setattr(db, "pending_emails", lambda conn: [{
+        "message_id": "123", "proposal": {
+            "kind": "expense", "sender": "<script>bad</script>", "subject": "Receipt",
+            "date": "2026-11-01", "amount": "25.00", "category": "repairs",
+            "reasons": ["<img src=x onerror=bad>"],
+        },
+    }])
+    response = client.get("/review")
+    assert response.status_code == 200
+    assert "&lt;script&gt;bad&lt;/script&gt;" in response.text
+    assert "<img src=x onerror=bad>" not in response.text
+    assert "Approve and record verified payment" in response.text

@@ -92,7 +92,7 @@ def _parse_amount(value: Any) -> Decimal:
         amount = Decimal(str(value)).quantize(Decimal("0.01"))
     except InvalidOperation as exc:
         raise ValidationError(f"bad amount: {value!r}") from exc
-    if amount <= 0:
+    if not amount.is_finite() or amount <= 0:
         raise ValidationError(f"amount must be positive: {amount}")
     if amount > MAX_AMOUNT:
         raise ValidationError(f"amount {amount} exceeds sanity limit {MAX_AMOUNT}")
