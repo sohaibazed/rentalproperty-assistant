@@ -20,8 +20,10 @@ A private web app that helps run a small rental-property LLC:
 - **Mortgage**: the lender's "payment received" emails, one row per payment. From the first
   payment recorded, the Dashboard reminds you from the 6th when a month has none. Which email
   counts is the `[mortgage]` section of `config/email_sources.toml`.
-- **Review**: rent payments, mortgage payments and expenses the email sync or a statement import wasn't sure
-  about. Fix a row, confirm it, or remove it, here or by telling the chat what is wrong.
+- **Review**: all email-derived rent, expense and mortgage proposals require explicit approval
+  here before writing to the ledger. Check the source email and actual payment evidence, edit
+  the proposed values if necessary, then approve or reject. Model confidence and sender
+  addresses never authorize a payment. Previously flagged ledger rows can still be corrected.
   Rent and Expenses have an **Edit** link on every row. A removed row is left out of totals
   and reports and can be restored; nothing is deleted.
 - **Renewal**: the yearly lease extension in three steps, with a button for the next one:
@@ -382,7 +384,11 @@ stay in Testing, click **Reconnect Gmail** in Settings once a week.
 Edit [`config/email_sources.toml`](config/email_sources.toml) on your Mac with your bank's
 rent-alert sender and the vendors that email you receipts. The file is read at the start of
 every sync, so no restart is needed. Run **sync-email** from **Jobs** with **Dry run**
-checked first, and compare the result with your bank statement.
+checked first, and compare the result with your bank statement. On a normal run,
+transactions are staged in **Review** until an owner or editor approves them. Rejected
+messages are not imported on later syncs. Pending proposals never affect financial totals.
+For existing installations, reapply `supabase/schema.sql` before deploying this version.
+Already-imported historical entries remain unchanged; reconcile them separately.
 
 For mail that needs a tighter match, add your own section, such as `[hoa]`, with `senders`
 and `subject_all`. It matches only an email from one of those senders whose subject has

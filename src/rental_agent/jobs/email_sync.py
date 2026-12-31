@@ -7,12 +7,12 @@ A run with any per-message error is marked 'failed', so the next run re-covers i
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from rental_agent import categories, db, gmail, tracing
+from rental_agent import categories, db, gmail, pii, tracing
 from rental_agent.config import Settings, load_email_sources
 from rental_agent.extract import extract
 from rental_agent.validate import Candidate, validate
@@ -87,6 +87,10 @@ async def run(settings: Settings, *, since: date | None, dry_run: bool) -> SyncR
                         categories=expense_categories,
                         today=today,
                     )
+                    if cand.kind != "ignore":
+                        cand = replace(cand, needs_review=True, review_reasons=(
+                            "Verify against the original payment evidence before approving.",
+                            *cand.review_reasons))
                     if dry_run:
                         _print_candidate(message_id, cand)
                     else:
@@ -103,55 +107,28 @@ async def run(settings: Settings, *, since: date | None, dry_run: bool) -> SyncR
                 log.warning("message=%s error=%s", message_id, type(exc).__name__)
 
         if run_id is not None:
-            inserted = report.rent + report.expenses + report.mortgage
             status = "failed" if report.errors else "success"
-            db.finish_sync_run(conn, run_id, status, inserted)
+            db.finish_sync_run(conn, run_id, status, 0)
             report.summary_path = _write_summary(settings.artifacts_dir, today, report)
 
     return report
 
 
 def _store(conn, service, settings: Settings, msg: gmail.EmailMessage, cand: Candidate) -> None:
-    if cand.kind == "rent":
-        lease_id = db.active_lease_id(conn, cand.property_id, cand.on) if cand.property_id else None
-        db.insert_rent_payment(
-            conn,
-            lease_id=lease_id,
-            amount=cand.amount,
-            paid_on=cand.on,
-            payer=cand.counterparty,
-            message_id=msg.message_id,
-            needs_review=cand.needs_review or lease_id is None,
-        )
-        db.log_ingested(conn, msg.message_id, "rent")
-    elif cand.kind == "expense":
-        receipt = _save_receipt(service, settings.artifacts_dir, msg, cand)
-        db.insert_expense(
-            conn,
-            property_id=cand.property_id,
-            amount=cand.amount,
-            spent_on=cand.on,
-            vendor=cand.counterparty,
-            description=cand.description,
-            category=cand.category,
-            receipt_path=receipt,
-            message_id=msg.message_id,
-            needs_review=cand.needs_review,
-        )
-        db.log_ingested(conn, msg.message_id, "expense")
-    elif cand.kind == "mortgage":
-        db.insert_mortgage_payment(
-            conn,
-            property_id=cand.property_id,
-            amount=cand.amount,
-            paid_on=cand.on,
-            lender=cand.counterparty,
-            message_id=msg.message_id,
-            needs_review=cand.needs_review,
-        )
-        db.log_ingested(conn, msg.message_id, "mortgage")
-    else:
+    # A model output, even with confidence 1.0 and a familiar sender, cannot
+    # authorize a financial write. Only an explicit authenticated review can do so.
+    if cand.kind == "ignore":
         db.log_ingested(conn, msg.message_id, "ignored")
+        return
+    receipt = _save_receipt(service, settings.artifacts_dir, msg, cand) \
+        if cand.kind == "expense" else None
+    db.stage_email(conn, msg.message_id, {
+        "kind": cand.kind, "amount": str(cand.amount), "date": cand.on.isoformat(),
+        "property_id": cand.property_id, "counterparty": cand.counterparty,
+        "description": cand.description, "category": cand.category,
+        "receipt_path": receipt, "reasons": list(cand.review_reasons),
+        "sender": pii.mask(msg.sender[:500]), "subject": pii.mask(msg.subject[:500]),
+    })
 
 
 def _save_receipt(
@@ -205,15 +182,15 @@ def _write_summary(artifacts_dir: Path, today: date, report: SyncReport) -> Path
         "",
         f"- Searched since: {report.since}",
         f"- Messages found: {report.found} ({report.already_processed} already processed)",
-        f"- Rent payments: {report.rent}",
-        f"- Expenses: {report.expenses}",
-        f"- Mortgage payments: {report.mortgage}",
+        f"- Rent payments proposed: {report.rent}",
+        f"- Expenses proposed: {report.expenses}",
+        f"- Mortgage payments proposed: {report.mortgage}",
         f"- Ignored: {report.ignored}",
         f"- Errors: {len(report.errors)}",
         "",
     ]
     if report.review:
-        lines += ["## Needs review", "", "| Message | Kind | Date | Amount | Who | Why |",
+        lines += ["## Pending approval (excluded from the ledger)", "", "| Message | Kind | Date | Amount | Who | Why |",
                   "|---|---|---|---|---|---|"]
         for item in report.review:
             c = item.candidate

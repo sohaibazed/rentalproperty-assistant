@@ -263,13 +263,21 @@ create table if not exists reminders (
 create table if not exists email_ingest_log (
   message_id    text primary key,
   processed_at  timestamptz not null default now(),
-  outcome       text not null check (outcome in ('rent', 'expense', 'mortgage', 'ignored'))
+  outcome       text not null check (outcome in ('rent', 'expense', 'mortgage', 'ignored', 'pending', 'rejected'))
 );
 -- Upgrade for a database made before mortgage payments were imported: the check had no
 -- 'mortgage'. Run again, it replaces the check with the same one.
 alter table email_ingest_log drop constraint if exists email_ingest_log_outcome_check;
 alter table email_ingest_log add constraint email_ingest_log_outcome_check
-  check (outcome in ('rent', 'expense', 'mortgage', 'ignored'));
+  check (outcome in ('rent', 'expense', 'mortgage', 'ignored', 'pending', 'rejected'));
+-- Untrusted model output stays here until a member confirms the payment.
+alter table email_ingest_log add column if not exists proposal jsonb;
+alter table email_ingest_log add column if not exists reviewed_at timestamptz;
+alter table email_ingest_log add column if not exists reviewed_by text;
+alter table email_ingest_log drop constraint if exists email_ingest_log_pending_check;
+alter table email_ingest_log add constraint email_ingest_log_pending_check
+  check (outcome <> 'pending' or proposal is not null);
+
 
 -- One row per sync run; the next run searches from the last successful run's start (minus overlap).
 create table if not exists sync_runs (
@@ -483,6 +491,7 @@ grant update on
   job_runs, chats, chat_messages, reference_documents, move_outs, deposit_deductions,
   mortgage_payments, reminders, accounts, users, memberships, gmail_connections
   to rental_agent;
+grant update (outcome, reviewed_at, reviewed_by) on email_ingest_log to rental_agent;
 grant delete on memberships to rental_agent;  -- an owner removes a member; no other DELETE
 
 -- Row-level security on every table. Only rental_agent gets policies, so Supabase's public

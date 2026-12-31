@@ -328,6 +328,14 @@ def run(settings: Settings, year: int) -> tuple[Report, Path, Path]:
             today=date.today(),
             deposits_kept=deposits_kept(conn, year),
         )
+        # Even though proposals are excluded from totals, warn the CPA that
+        # unresolved email evidence exists. Do not export unverified amounts.
+        pending = sum(1 for row in db.pending_emails(conn)
+                      if date.fromisoformat(row["proposal"]["date"]).year == year)
+        if pending:
+            report.flags.append(Flag("pending email review", None, None, "-",
+                                     f"{pending} email proposal(s) excluded from totals; "
+                                     "verify in Review before filing."))
     out = settings.artifacts_dir / str(year) / "tax"
     xlsx = out / f"schedule-e-{year}.xlsx"
     csv_path = out / f"transactions-{year}.csv"

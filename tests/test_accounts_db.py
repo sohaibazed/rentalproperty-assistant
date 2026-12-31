@@ -231,3 +231,20 @@ def test_a_member_of_one_account_cant_open_anothers_pages_or_files(accounts, tmp
         # Nor can they pick account A in the sidebar.
         assert c.post("/account", data={"account_id": str(a)},
                       headers={"origin": "http://testserver"}).status_code == 404
+
+
+def test_pending_email_review_is_account_scoped(accounts):
+    a, b, _ = accounts
+    with as_account(a) as conn:
+        db.stage_email(conn, "pending-email", {"kind": "expense"})
+    with as_account(b) as conn:
+        assert db.pending_emails(conn) == []
+        assert db.lock_pending_email(conn, "pending-email") is None
+        db.resolve_pending_email(conn, "pending-email", "rejected", "other@example.com")
+    with as_account(a) as conn:
+        assert db.pending_emails(conn) == [
+            {"message_id": "pending-email", "proposal": {"kind": "expense"}}
+        ]
+        assert db.lock_pending_email(conn, "pending-email") == {"kind": "expense"}
+        db.resolve_pending_email(conn, "pending-email", "rejected", "owner@example.com")
+        assert db.pending_emails(conn) == []

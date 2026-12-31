@@ -3,8 +3,50 @@
 {% block content %}
 <h1>Review</h1>
 {% include "_db_error.html" %}
-<p class="muted">Rows the email sync or a statement import wasn't sure about. Fix each one, confirm it, or remove it.
-  The tax report lists anything still here. The sync's reason for a flag is in that run's summary, under Jobs.</p>
+<p class="muted">Check email proposals against your original payment evidence before approving. Pending proposals are excluded from all ledger totals and tax reports. Existing flagged rows can still be fixed or removed.</p>
+<section class="card">
+  <h2>Pending email transactions</h2>
+  {% for item in pending %}
+    {% set p = item.proposal %}
+    <section class="card">
+      <h3>{{ p.kind | capitalize }} proposal</h3>
+      <p>From: {{ p.sender }} · Subject: {{ p.subject }}</p>
+      <p><a href="https://mail.google.com/mail/u/0/#all/{{ item.message_id | urlencode }}"
+            rel="noopener noreferrer" target="_blank">Open original email in Gmail</a>
+        {% if p.receipt_path %} · <a href="/files/{{ p.receipt_path }}">View receipt</a>{% endif %}
+      </p>
+      <ul>{% for reason in p.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+      <form method="post" action="/review/email" class="grid-form">
+        <input type="hidden" name="message_id" value="{{ item.message_id }}">
+        <label>Date <input type="date" name="date" value="{{ p.date }}" required></label>
+        <label>Amount <input type="number" name="amount" step="0.01" min="0.01"
+                             max="100000" value="{{ p.amount }}" required></label>
+        <label>{{ {"rent": "Payer", "mortgage": "Lender", "expense": "Vendor"}[p.kind] }}
+          <input name="{{ {"rent": "payer", "mortgage": "lender", "expense": "vendor"}[p.kind] }}"
+                 value="{{ p.counterparty or '' }}">
+        </label>
+        <label>Property
+          <select name="property_id" {% if p.kind != "expense" %}required{% endif %}>
+            <option value="">{{ "LLC-wide" if p.kind == "expense" else "Choose property" }}</option>
+            {% for pr in properties %}<option value="{{ pr.id }}"
+              {% if pr.id == p.property_id %}selected{% endif %}>{{ pr.address }}</option>{% endfor %}
+          </select>
+        </label>
+        {% if p.kind == "expense" %}
+        <label>Category
+          <select name="category" required>{% for c in categories %}<option value="{{ c }}"
+            {% if c == p.category %}selected{% endif %}>{{ c.replace("_", " ") }}</option>{% endfor %}</select>
+        </label>
+        <label>Note <input name="description" value="{{ p.description or '' }}"></label>
+        {% endif %}
+        <div class="wide">
+          <button name="action" value="approve">Approve and record verified payment</button>
+          <button name="action" value="reject" formnovalidate>Reject</button>
+        </div>
+      </form>
+    </section>
+  {% else %}<p class="muted">No pending email transactions.</p>{% endfor %}
+</section>
 <section class="card">
   <h2>Rent payments</h2>
   <table>

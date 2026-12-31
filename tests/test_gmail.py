@@ -107,5 +107,8 @@ def test_read_pdfs_adds_pdf_text_and_skips_what_it_cannot_read(monkeypatch):
                         Attachment("c", "photo.png", "image/png")])
     gmail.read_pdfs(None, msg)
     assert msg.pdf_text == {"eStatement.pdf": "Amount due 250.00"}
-    assert _format_email(msg).endswith(
-        '</email>\n<attachment name="eStatement.pdf">\nAmount due 250.00\n</attachment>')
+    import json
+
+    assert json.loads(_format_email(msg))["pdf_text"] == [
+        {"name": "eStatement.pdf", "text": "Amount due 250.00"}
+    ]

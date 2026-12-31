@@ -109,8 +109,8 @@ async def _run_job(job: str, params: Mapping[str, Any], settings: Settings) -> O
         r = await email_sync.run(settings, since=params.get("since"), dry_run=params["dry_run"])
         summary = [(f"Searched since {r.since}: {r.found} messages, {r.already_processed} already "
                    f"processed."),
-                   (f"Rent {r.rent}, expenses {r.expenses}, mortgage {r.mortgage}, ignored {r.ignored}, "
-                   f"needs review {len(r.review)}, errors {len(r.errors)}.")]
+                   (f"Proposed rent {r.rent}, expenses {r.expenses}, mortgage {r.mortgage}, ignored {r.ignored}, "
+                   f"require approval {len(r.review)}, errors {len(r.errors)}.")]
         summary += [f"Error on {mid}: {err}" for mid, err in r.errors]
         if params["dry_run"]:
             summary.append("Dry run: nothing saved.")

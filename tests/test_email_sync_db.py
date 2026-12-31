@@ -12,7 +12,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from rental_agent import gmail
+from rental_agent import db, email_review, gmail
 from rental_agent.config import Settings
 from rental_agent.jobs import email_sync
 
@@ -60,7 +60,9 @@ def seeded():
     for kind in EXTRACTIONS.values():
         if kind["kind"] in ("rent", "mortgage"):
             kind["property_id"] = pid
-    return pid
+    yield pid
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        conn.execute("delete from email_ingest_log where outcome = 'pending'")
 
 
 @pytest.fixture
@@ -81,23 +83,34 @@ def fakes(monkeypatch, tmp_path):
                     gmail_token="{}")
 
 
-def test_sync_inserts_then_dedupes(seeded, fakes):
+def test_sync_stages_then_approval_records_and_dedupes(seeded, fakes):
     first = asyncio.run(email_sync.run(fakes, since=date(2026, 11, 1), dry_run=False))
     assert (first.rent, first.expenses, first.mortgage, first.ignored, first.errors) \
         == (1, 1, 1, 1, [])
 
-    with psycopg.connect(ADMIN) as conn:
-        lease_id, review = conn.execute("select lease_id, needs_review from rent_payments").fetchone()
-        assert lease_id is not None and review is False
-        receipt = conn.execute("select receipt_path from expenses").fetchone()[0]
-        assert (fakes.artifacts_dir / receipt).read_bytes() == b"%PDF-fake"
-        assert conn.execute("select status, inserted from sync_runs").fetchone() == ("success", 3)
-        # The mortgage payment is its own row, not an expense.
-        assert conn.execute("select property_id, amount, paid_on, lender, needs_review "
-                            "from mortgage_payments").fetchone() \
-            == (seeded, Decimal("2757.12"), date(2026, 11, 1), "Citizens", False)
-        assert conn.execute("select outcome from email_ingest_log where message_id = 'mort1'") \
-            .fetchone()[0] == "mortgage"
+    assert len(first.review) == 3
+    with db.connect(DB) as conn:
+        assert db.year_totals(conn, 2026)["rent"] == 0
+        assert db.year_totals(conn, 2026)["expenses"] == 0
+        assert db.mortgage_payment_dates(conn) == []
+        assert db.review_count(conn) == 3
+        assert conn.execute("select status, inserted from sync_runs").fetchone() == ("success", 0)
+        proposals = {row["message_id"]: row["proposal"] for row in db.pending_emails(conn)}
+        assert set(proposals) == {"rent1", "exp1", "mort1"}
+        assert (fakes.artifacts_dir / proposals["exp1"]["receipt_path"]).read_bytes() == b"%PDF-fake"
+        for mid, prop in proposals.items():
+            form = {**prop, "payer": prop["counterparty"], "vendor": prop["counterparty"],
+                    "lender": prop["counterparty"]}
+            email_review.resolve(conn, mid, "approve", form, "owner@example.com", date.today())
+        assert db.pending_emails(conn) == []
+        assert db.year_totals(conn, 2026)["rent"] == Decimal(1800)
+        assert db.year_totals(conn, 2026)["expenses"] == Decimal("54.20")
+        assert db.mortgage_payment_dates(conn) == [(seeded, date(2026, 11, 1))]
+        with pytest.raises(email_review.MissingProposal):
+            email_review.resolve(conn, "rent1", "approve", {}, "owner@example.com", date.today())
+        assert conn.execute("select outcome, reviewed_by from email_ingest_log "
+                            "where message_id = 'mort1'").fetchone() == ("mortgage", "owner@example.com")
+        conn.commit()
 
     second = asyncio.run(email_sync.run(fakes, since=None, dry_run=False))
     assert second.already_processed == 4
@@ -112,6 +125,18 @@ def test_dry_run_writes_nothing(seeded, fakes):
     with psycopg.connect(ADMIN) as conn:
         assert conn.execute("select count(*) from email_ingest_log").fetchone()[0] == 0
         assert conn.execute("select count(*) from sync_runs").fetchone()[0] == 0
+
+
+def test_rejection_survives_repeat_sync(seeded, fakes):
+    asyncio.run(email_sync.run(fakes, since=date(2026, 11, 1), dry_run=False))
+    with db.connect(DB) as conn:
+        email_review.resolve(conn, "exp1", "reject", {}, "owner@example.com", date.today())
+        conn.commit()
+    again = asyncio.run(email_sync.run(fakes, since=date(2026, 11, 1), dry_run=False))
+    assert again.already_processed == 4
+    with db.connect(DB) as conn:
+        assert db.year_totals(conn, 2026)["expenses"] == 0
+        assert {row["message_id"] for row in db.pending_emails(conn)} == {"rent1", "mort1"}
 
 
 def test_role_cannot_delete(seeded):

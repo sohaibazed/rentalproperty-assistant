@@ -6,7 +6,7 @@ from datetime import date
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from rental_agent import categories, corrections, db
+from rental_agent import categories, corrections, db, email_review
 
 SECTIONS = {"rent": "/rent", "expense": "/expenses", "mortgage": "/mortgage"}
 
@@ -16,13 +16,38 @@ def register(app: FastAPI, *, page, flash, connect) -> None:
     @app.get("/review", response_class=HTMLResponse)
     async def review_page(request: Request):
         conn, db_error = connect()
-        rent, expenses, mortgage = [], [], []
+        rent, expenses, mortgage, pending, properties, expense_categories = [], [], [], [], [], []
         if conn:
             with conn:
                 rent, expenses = db.rent_payments_to_review(conn), db.expenses_to_review(conn)
                 mortgage = db.mortgage_payments_to_review(conn)
+                pending = db.pending_emails(conn)
+                properties = db.properties_list(conn)
+                expense_categories = categories.load(conn)
         return page(request, "review.html", rent=rent, expenses=expenses, mortgage=mortgage,
+                    pending=pending, properties=properties, categories=expense_categories,
                     db_error=db_error)
+
+    @app.post("/review/email")
+    async def resolve_email(request: Request):
+        form = dict(await request.form())
+        conn, db_error = connect()
+        if not conn:
+            flash(request, db_error, "error")
+            return RedirectResponse("/review", status_code=303)
+        try:
+            with conn:
+                email_review.resolve(conn, str(form.get("message_id") or ""),
+                                     form.get("action"), form,
+                                     request.state.member.email, date.today())
+                conn.commit()
+        except email_review.MissingProposal:
+            raise HTTPException(404) from None
+        except ValueError as exc:
+            flash(request, f"Not saved: {exc}", "error")
+        else:
+            flash(request, "Email review saved.")
+        return RedirectResponse("/review", status_code=303)
 
     def row_routes(kind: str, base: str) -> None:
         def back_url(row: dict, back: str) -> str:
